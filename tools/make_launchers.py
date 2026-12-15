@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build the self-contained Pillbar.vbs from Pillbar.ps1 + config.json.
-Run from the repo root:  python3 tools/make_vbs.py
+"""Build the self-contained launchers (Pillbar.vbs and Pillbar.bat) from Pillbar.ps1 + config.json.
+Run from the repo root:  python3 tools/make_launchers.py
 """
 import pathlib
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -106,3 +106,52 @@ body = emit(ps1) + "\nSave dir & \"\\Pillbar.ps1\", True\n\n" + emit(cfg) + "\nS
 vbs = (head + body + tail).replace("\r\n", "\n").replace("\n", "\r\n")
 (root / "Pillbar.vbs").write_bytes(vbs.encode("ascii"))
 print("wrote Pillbar.vbs", len(vbs), "bytes")
+
+# ---------------- Pillbar.bat (no VBScript needed) ----------------
+bat_head = r"""@echo off
+rem Pillbar - standalone launcher for locked-down Windows PCs. No admin, no install.
+rem Everything is inside this one file. On first run it unpacks Pillbar to
+rem %LOCALAPPDATA%\Pillbar and starts it.
+rem   Pillbar.bat            start the taskbar
+rem   Pillbar.bat /startup   start it and also start it at every login
+rem   Pillbar.bat /config    open config.json in Notepad
+rem   Pillbar.bat /debug     start it in a visible window that shows errors
+setlocal
+set "PB=%~f0"
+set "PILLBAR_DIR=%LOCALAPPDATA%\Pillbar"
+if not exist "%PILLBAR_DIR%" mkdir "%PILLBAR_DIR%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:PB);$m=[regex]::Match($t,'(?s)::PS1-BEGIN::\r?\n(.*?)\r?\n::PS1-END::');[IO.File]::WriteAllText($env:PILLBAR_DIR+'\Pillbar.ps1',$m.Groups[1].Value);$c=$env:PILLBAR_DIR+'\config.json';if(-not (Test-Path $c)){$m=[regex]::Match($t,'(?s)::CFG-BEGIN::\r?\n(.*?)\r?\n::CFG-END::');[IO.File]::WriteAllText($c,$m.Groups[1].Value)}"
+if errorlevel 1 (
+  echo Pillbar could not unpack itself. PowerShell may be blocked on this PC.
+  pause
+  exit /b 1
+)
+if /i "%~1"=="/config" (
+  start "" notepad.exe "%PILLBAR_DIR%\config.json"
+  exit /b
+)
+echo start "" /min powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "%PILLBAR_DIR%\Pillbar.ps1"> "%PILLBAR_DIR%\Run.cmd"
+if /i "%~1"=="/startup" (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')+'\Pillbar.lnk');$s.TargetPath=$env:PILLBAR_DIR+'\Run.cmd';$s.WorkingDirectory=$env:PILLBAR_DIR;$s.WindowStyle=7;$s.Save()"
+)
+if exist "%PILLBAR_DIR%\pillbar-error.log" del "%PILLBAR_DIR%\pillbar-error.log"
+if /i "%~1"=="/debug" (
+  powershell -NoProfile -STA -ExecutionPolicy Bypass -File "%PILLBAR_DIR%\Pillbar.ps1" -ShowErrors
+  pause
+  exit /b
+)
+echo Starting Pillbar...
+start "" /min powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "%PILLBAR_DIR%\Pillbar.ps1"
+timeout /t 4 /nobreak >nul
+if exist "%PILLBAR_DIR%\pillbar-error.log" (
+  echo.
+  echo Pillbar could not start:
+  type "%PILLBAR_DIR%\pillbar-error.log"
+  pause
+)
+exit /b
+"""
+bat = bat_head + "::PS1-BEGIN::\n" + ps1.replace("\r\n", "\n").rstrip("\n") + "\n::PS1-END::\n::CFG-BEGIN::\n" + cfg.replace("\r\n", "\n").rstrip("\n") + "\n::CFG-END::\n"
+bat = bat.replace("\r\n", "\n").replace("\n", "\r\n")
+(root / "Pillbar.bat").write_bytes(bat.encode("ascii"))
+print("wrote Pillbar.bat", len(bat), "bytes")
