@@ -3,6 +3,7 @@
   "align": "center",
   "theme": "auto",
   "coverTaskbar": true,
+  "blur": true,
   "importPinned": true,
   "weather": "",
   "height": 48,

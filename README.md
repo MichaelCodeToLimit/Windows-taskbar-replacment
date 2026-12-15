@@ -70,6 +70,7 @@ Run `Pillbar.bat /config` to open it, edit, save, then quit and restart the bar.
 | `align` | `"center"` (Windows 11 style, default) or `"left"` |
 | `theme` | `"auto"` follows Windows light/dark (default), or `"light"` / `"dark"` |
 | `coverTaskbar` | `true` puts the bar at the very bottom of the screen, over any existing taskbar |
+| `blur` | `true` gives the frosted-glass look of the real taskbar; `false` uses a plain solid bar |
 | `importPinned` | `true` copies the apps pinned on your Windows taskbar. If none are found, `pinned` is used |
 | `weather` | A city name, like `"London"`, shows a weather widget on the left. Empty hides it. It looks up the city on open-meteo.com every 30 minutes and sends nothing else |
 | `accent` | Optional highlight colour, e.g. `"#7C5CFF"` |

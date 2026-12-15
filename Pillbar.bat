@@ -96,6 +96,9 @@ public static class PillNative {
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] struct ACCENT_POLICY { public int AccentState; public int AccentFlags; public uint GradientColor; public int AnimationId; }
+  [StructLayout(LayoutKind.Sequential)] struct WCAD { public int Attribute; public IntPtr Data; public int SizeOfData; }
+  [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr h, ref WCAD d);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
@@ -141,6 +144,20 @@ public static class PillNative {
   public static void PlaceWindow(IntPtr h, int x, int y, int w, int hgt) {
     SetWindowPos(h, new IntPtr(-1), x, y, w, hgt, 0x10 | 0x40);
   }
+  // Frosted-glass blur behind the bar (same effect as the real taskbar). abgr = tint colour.
+  public static bool SetAcrylic(IntPtr h, uint abgr) {
+    try {
+      ACCENT_POLICY a = new ACCENT_POLICY();
+      a.AccentState = 4; a.AccentFlags = 2; a.GradientColor = abgr;
+      int size = Marshal.SizeOf(a);
+      IntPtr p = Marshal.AllocHGlobal(size);
+      Marshal.StructureToPtr(a, p, false);
+      WCAD d = new WCAD(); d.Attribute = 19; d.Data = p; d.SizeOfData = size;
+      int r = SetWindowCompositionAttribute(h, ref d);
+      Marshal.FreeHGlobal(p);
+      return r != 0;
+    } catch { return false; }
+  }
   public static void SendWinTab() {
     keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x09, 0, 0, UIntPtr.Zero);
     keybd_event(0x09, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero);
@@ -185,6 +202,7 @@ public static class PillNative {
   $script:barH = if ($cfg.height) { [double]$cfg.height } else { 48 }
   $script:cover = if ($cfg.PSObject.Properties.Name -contains 'coverTaskbar') { [bool]$cfg.coverTaskbar } else { $true }
   $script:bc = New-Object Windows.Media.BrushConverter
+  $script:blur = if ($cfg.PSObject.Properties.Name -contains 'blur') { [bool]$cfg.blur } else { $true }
 
   # ---------- theme (follows Windows light/dark) ----------
   $light = $false
@@ -207,6 +225,7 @@ public static class PillNative {
   }
   if ($cfg.accent) { $pal.Accent = [string]$cfg.accent; $pal.Logo = [string]$cfg.accent }
   $script:pal = $pal
+  $script:acrylic = if ($light) { [Convert]::ToUInt32('B4F8F1EE', 16) } else { [Convert]::ToUInt32('B4202020', 16) }
   function Get-Brush([string]$c) { return $script:bc.ConvertFromString($c) }
   $script:fgBrush = Get-Brush $pal.Fg
   $script:fg2Brush = Get-Brush $pal.Fg2
@@ -218,7 +237,7 @@ public static class PillNative {
   $xamlText = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        WindowStyle="None" AllowsTransparency="@@ALLOWT@@" Background="Transparent"
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
         Title="Pillbar" UseLayoutRounding="True" SnapsToDevicePixels="True"
         FontFamily="Segoe UI Variable Text, Segoe UI">
@@ -227,7 +246,7 @@ public static class PillNative {
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Foreground" Value="@@FG@@"/>
       <Setter Property="Padding" Value="10,0"/>
-      <Setter Property="Margin" Value="1,0"/>
+      <Setter Property="Margin" Value="0"/>
       <Setter Property="Cursor" Value="Arrow"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -263,7 +282,7 @@ public static class PillNative {
       </Setter>
     </Style>
   </Window.Resources>
-  <Border x:Name="Root" Background="@@BARBG@@" BorderBrush="@@BORDER@@" BorderThickness="0,1,0,0">
+  <Border x:Name="Root" Background="@@ROOTBG@@" BorderBrush="@@BORDER@@" BorderThickness="0,1,0,0">
     <Grid Margin="6,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
@@ -286,7 +305,7 @@ public static class PillNative {
             <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
           </UniformGrid>
         </Button>
-        <Button x:Name="SearchBtn" Style="{StaticResource SearchBox}" Width="216" Height="34" Margin="4,0,4,0" ToolTip="Search">
+        <Button x:Name="SearchBtn" Style="{StaticResource SearchBox}" Width="219" Height="36" Margin="3,0,3,0" ToolTip="Search">
           <Grid>
             <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="@@FG@@" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0"/>
             <TextBlock Text="Search" FontSize="13.5" Foreground="@@FG@@" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="42,0,0,0"/>
@@ -322,7 +341,7 @@ public static class PillNative {
   </Border>
 </Window>
 '@
-  $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo).Replace('@@SBOX@@', $pal.SBox).Replace('@@SBORDER@@', $pal.SBoxB).Replace('@@SBOXH@@', $pal.SBoxH)
+  $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@ROOTBG@@', $(if ($script:blur) { 'Transparent' } else { $pal.BarBg })).Replace('@@ALLOWT@@', $(if ($script:blur) { 'False' } else { 'True' })).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo).Replace('@@SBOX@@', $pal.SBox).Replace('@@SBORDER@@', $pal.SBoxB).Replace('@@SBOXH@@', $pal.SBoxH)
   [xml]$xaml = $xamlText
   $script:win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
   $win = $script:win
@@ -456,7 +475,7 @@ public static class PillNative {
   function New-IconButton($icon, $glyph, $tip, $state, $tag) {
     $btn = New-Object Windows.Controls.Button
     $btn.Style = $script:chip; $btn.Width = 44; $btn.Height = 40; $btn.Padding = New-Object Windows.Thickness(0)
-    $btn.Margin = New-Object Windows.Thickness(1, 0, 1, 0)
+    $btn.Margin = New-Object Windows.Thickness(0)
     $btn.ToolTip = $tip; $btn.Tag = $tag
     $g = New-Object Windows.Controls.Grid; $g.Width = 44; $g.Height = 40
     if ($icon) {
@@ -763,6 +782,12 @@ public static class PillNative {
       $src = [Windows.PresentationSource]::FromVisual($script:win)
       if ($src) { $script:scale = $src.CompositionTarget.TransformToDevice.M11 }
       [PillNative]::HideFromAltTab($script:hwnd)
+      if ($script:blur) {
+        if ($src) { $src.CompositionTarget.BackgroundColor = [Windows.Media.Colors]::Transparent }
+        $okBlur = [PillNative]::SetAcrylic($script:hwnd, $script:acrylic)
+        Step "blur applied: $okBlur"
+        if (-not $okBlur) { $script:win.FindName('Root').Background = Get-Brush $script:pal.BarBg }
+      }
       Dock-Bar
       $script:docked = $true
       Step "docked (screen $($script:screenSig), scale $($script:scale))"
@@ -817,6 +842,7 @@ catch {
   "align": "center",
   "theme": "auto",
   "coverTaskbar": true,
+  "blur": true,
   "importPinned": true,
   "weather": "",
   "height": 48,
