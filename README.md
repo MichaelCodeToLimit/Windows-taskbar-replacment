@@ -23,11 +23,22 @@ Windows (Smart App Control / SmartScreen) blocks script files that come from the
 
 ### Or download it
 
-Download `Pillbar.vbs` (or the release ZIP), then **right-click the file -> Properties -> tick Unblock -> OK** before running it. If you extracted a ZIP first, unblock the ZIP before extracting, or run this in PowerShell inside the folder:
+Download `Pillbar.vbs` (or the release ZIP), then **unblock it before running**:
 
-```powershell
-Get-ChildItem -Recurse | Unblock-File
-```
+1. Right-click the file (or the ZIP, *before* extracting) and choose **Properties**.
+2. On the **General** tab, tick **Unblock** (near the bottom), then click **OK**.
+3. Double-click `Pillbar.vbs`.
+
+Or, in PowerShell inside the folder: `Get-ChildItem -Recurse | Unblock-File`
+
+> **Only run `Pillbar.vbs`.** The loose files in the repo (`Start.bat`, `Debug.bat`, `Pillbar.ps1`) are for reading and editing the code. If you download them they are blocked as well, and double-clicking `Start.bat` is what shows the *"Smart App Control blocked a file that may be unsafe"* message.
+
+### If Windows still blocks it
+
+- **"Smart App Control blocked a file that may be unsafe" / "Windows protected your PC":** the file still has the internet mark. Use the copy-and-paste method above; a file you save yourself isn't marked.
+- **Nothing happens:** run `wscript Pillbar.vbs /debug` to see the error.
+- **A message says PowerShell is in a restricted mode:** your PC locks PowerShell down, and Pillbar can't run there.
+- **Smart App Control is on:** it can block scripts even after unblocking. Smart App Control only exists on some fresh Windows 11 installs. You can check under *Windows Security -> App & browser control -> Smart App Control*; turning it off needs admin rights and can't be undone without reinstalling Windows, so don't do this on a school PC.
 
 ### Options
 
