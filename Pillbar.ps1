@@ -3,13 +3,23 @@ param([switch]$ShowErrors)
 $ErrorActionPreference = 'Stop'
 $script:root = $PSScriptRoot
 $errLog = Join-Path $script:root 'pillbar-error.log'
+$script:tracePath = Join-Path $script:root 'pillbar-trace.log'
+$script:showErrors = [bool]$ShowErrors
+if (Test-Path $script:tracePath) { Remove-Item $script:tracePath -Force -ErrorAction SilentlyContinue }
+function Step($m) {
+  $line = '[{0}] {1}' -f (Get-Date).ToString('HH:mm:ss.fff'), $m
+  try { Add-Content -Path $script:tracePath -Value $line -Encoding ASCII } catch { }
+  if ($script:showErrors) { Write-Host $line }
+}
 
 try {
+  Step 'script started'
   if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     throw "PowerShell is in '$($ExecutionContext.SessionState.LanguageMode)' mode on this PC, so Pillbar can't run here."
   }
 
   Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Drawing
+  Step 'assemblies loaded'
 
   if (-not ([System.Management.Automation.PSTypeName]'PillNative').Type) {
     Add-Type -TypeDefinition @'
@@ -103,11 +113,13 @@ public static class PillNative {
 '@
   }
 
+  Step 'native code compiled'
   [void][PillNative]::SetProcessDPIAware()
 
   # ---------- config ----------
   $cfgPath = Join-Path $script:root 'config.json'
   $script:cfg = Get-Content -Raw -Encoding UTF8 $cfgPath | ConvertFrom-Json
+  Step 'config loaded'
   $script:barH = if ($cfg.height) { [double]$cfg.height } else { 52 }
   $script:accent = if ($cfg.accent) { $cfg.accent } else { '#7C5CFF' }
   $script:bc = New-Object Windows.Media.BrushConverter
@@ -187,6 +199,7 @@ public static class PillNative {
 '@
   $script:win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
   $win = $script:win
+  Step 'window created'
   $script:tasks = $win.FindName('Tasks')
   $script:tasksHost = $win.FindName('TasksHost')
   $startBtn = $win.FindName('StartBtn')
@@ -300,6 +313,7 @@ public static class PillNative {
   $quit.Add_Click({ $script:popup.IsOpen = $false; $script:win.Close() })
   [void]$stack.Children.Add($quit)
 
+  Step 'menu built'
   $popup.Child = $outer
   $script:popup = $popup
   $popup.Add_Opened({ [void]$script:runBox.Dispatcher.BeginInvoke([Action]{ [void]$script:runBox.Focus() }) })
@@ -405,12 +419,19 @@ public static class PillNative {
 
   $script:ownPid = [uint32]$PID
   $win.Add_Loaded({
-    $script:hwnd = (New-Object Windows.Interop.WindowInteropHelper $script:win).Handle
-    $script:scale = [PresentationSource]::FromVisual($script:win).CompositionTarget.TransformToDevice.M11
-    [PillNative]::HideFromAltTab($script:hwnd)
-    Dock-Bar
+    try {
+      Step 'window loaded'
+      $script:hwnd = (New-Object Windows.Interop.WindowInteropHelper $script:win).Handle
+      $script:scale = [PresentationSource]::FromVisual($script:win).CompositionTarget.TransformToDevice.M11
+      [PillNative]::HideFromAltTab($script:hwnd)
+      Dock-Bar
+      Step "docked (screen $($script:screenSig), scale $($script:scale))"
+    } catch { Step "ERROR in Loaded: $($_ | Out-String)" }
   })
-  $win.Add_Closed({ [PillNative]::RemoveAppBar($script:hwnd) })
+  $win.Add_Closed({
+    Step 'window closed'
+    try { [PillNative]::RemoveAppBar($script:hwnd) } catch { }
+  })
 
   $timer = New-Object Windows.Threading.DispatcherTimer
   $timer.Interval = [TimeSpan]::FromMilliseconds(400)
@@ -425,14 +446,20 @@ public static class PillNative {
       $cur = "$([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $script:scale)) x $([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $script:scale))"
       if ($cur -ne $script:screenSig) { Dock-Bar }
       Update-Tasks
-    } catch { }
+    } catch { if (-not $script:tickErr) { $script:tickErr = $true; Step "ERROR in timer: $($_ | Out-String)" } }
   })
   $timer.Start()
+  Step 'timer started'
 
-  [void]$win.ShowDialog()
+  Step 'showing window'
+  $app = New-Object Windows.Application
+  $app.ShutdownMode = 'OnMainWindowClose'
+  [void]$app.Run($win)
+  Step 'window finished, exiting'
 }
 catch {
   $msg = ($_ | Out-String)
+  Step "FATAL: $msg"
   Set-Content -Path $errLog -Value $msg -Encoding UTF8
   if ($ShowErrors) { Write-Host $msg -ForegroundColor Red }
 }
