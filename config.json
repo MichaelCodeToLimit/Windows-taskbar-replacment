@@ -1,0 +1,21 @@
+{
+  "position": "bottom",
+  "height": 52,
+  "accent": "#7C5CFF",
+  "clock24h": false,
+  "pinned": [
+    { "name": "File Explorer", "icon": "", "run": "explorer.exe" },
+    { "name": "Browser",       "icon": "", "run": "https://www.google.com" },
+    { "name": "Notepad",       "icon": "", "run": "notepad.exe" },
+    { "name": "Calculator",    "icon": "", "run": "calc.exe" }
+  ],
+  "menu": [
+    { "name": "File Explorer",  "icon": "", "run": "explorer.exe" },
+    { "name": "Settings",       "icon": "", "run": "ms-settings:" },
+    { "name": "Task Manager",   "icon": "", "run": "taskmgr.exe" },
+    { "name": "Control Panel",  "icon": "", "run": "control.exe" },
+    { "name": "Command Prompt", "icon": "", "run": "cmd.exe" },
+    { "name": "PowerShell",     "icon": "", "run": "powershell.exe" },
+    { "name": "Lock",           "icon": "", "run": "rundll32.exe", "args": "user32.dll,LockWorkStation" }
+  ]
+}
