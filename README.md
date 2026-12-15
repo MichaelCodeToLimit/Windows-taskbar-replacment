@@ -11,15 +11,40 @@ Built for school computers where the real taskbar is blank, hidden or missing.
 
 ## Use it
 
-1. Download the ZIP from GitHub (green **Code** button -> **Download ZIP**) and extract it somewhere you can write to, like Documents or a USB stick.
-2. Double-click **`Pillbar.vbs`** (or `Start.bat`). That's the one command: it starts the bar with no console window.
+`Pillbar.vbs` is the whole program in one file. The first time it runs it unpacks itself to `%LOCALAPPDATA%\Pillbar` and starts the bar.
 
-If it doesn't appear, double-click **`Debug.bat`** instead. It shows the error.
-If Windows blocked the files, right-click the ZIP before extracting -> Properties -> **Unblock**.
+### Easiest: copy and paste (never gets blocked)
 
-To start it automatically at login, run `wscript Pillbar.vbs /startup` once (Win+R). It adds a shortcut to your Startup folder; no admin rights needed. Delete `Pillbar.lnk` from `shell:startup` to undo.
+Windows (Smart App Control / SmartScreen) blocks script files that come from the internet. A file you make yourself isn't blocked, so:
+
+1. Open [`Pillbar.vbs`](Pillbar.vbs) here on GitHub and click **Copy raw file** (the clipboard icon above the code).
+2. Open **Notepad**, paste, then **File -> Save as**. Name it `Pillbar.vbs`, set **Save as type** to **All files**, and save it to your Desktop or Documents.
+3. Double-click it.
+
+### Or download it
+
+Download `Pillbar.vbs` (or the release ZIP), then **right-click the file -> Properties -> tick Unblock -> OK** before running it. If you extracted a ZIP first, unblock the ZIP before extracting, or run this in PowerShell inside the folder:
+
+```powershell
+Get-ChildItem -Recurse | Unblock-File
+```
+
+### Options
+
+| Command | What it does |
+|---|---|
+| `Pillbar.vbs` | Start the bar |
+| `wscript Pillbar.vbs /startup` | Start it and also start it at every login (no admin needed; delete `Pillbar.lnk` from `shell:startup` to undo) |
+| `wscript Pillbar.vbs /config` | Open `config.json` in Notepad |
+| `wscript Pillbar.vbs /debug` | Start it in a visible window that shows errors |
+
+If the bar can't start, a message box tells you why. The cause is usually PowerShell being locked down.
+
+The loose files (`Pillbar.ps1`, `config.json`, `Start.bat`, `Debug.bat`) are the same program unpacked, for people who want to read or change the code. After editing `Pillbar.ps1`, rebuild the single file with `python3 tools/make_vbs.py`.
 
 ## Customise (`config.json`)
+
+Run `wscript Pillbar.vbs /config` to open it, edit, save, then quit and restart the bar.
 
 | Setting | What it does |
 |---|---|

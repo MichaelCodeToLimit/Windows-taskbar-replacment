@@ -4,18 +4,18 @@
   "accent": "#7C5CFF",
   "clock24h": false,
   "pinned": [
-    { "name": "File Explorer", "icon": "", "run": "explorer.exe" },
-    { "name": "Browser",       "icon": "", "run": "https://www.google.com" },
-    { "name": "Notepad",       "icon": "", "run": "notepad.exe" },
-    { "name": "Calculator",    "icon": "", "run": "calc.exe" }
+    { "name": "File Explorer", "icon": "\uE838", "run": "explorer.exe" },
+    { "name": "Browser",       "icon": "\uE774", "run": "https://www.google.com" },
+    { "name": "Notepad",       "icon": "\uE70F", "run": "notepad.exe" },
+    { "name": "Calculator",    "icon": "\uE8EF", "run": "calc.exe" }
   ],
   "menu": [
-    { "name": "File Explorer",  "icon": "", "run": "explorer.exe" },
-    { "name": "Settings",       "icon": "", "run": "ms-settings:" },
-    { "name": "Task Manager",   "icon": "", "run": "taskmgr.exe" },
-    { "name": "Control Panel",  "icon": "", "run": "control.exe" },
-    { "name": "Command Prompt", "icon": "", "run": "cmd.exe" },
-    { "name": "PowerShell",     "icon": "", "run": "powershell.exe" },
-    { "name": "Lock",           "icon": "", "run": "rundll32.exe", "args": "user32.dll,LockWorkStation" }
+    { "name": "File Explorer",  "icon": "\uE838", "run": "explorer.exe" },
+    { "name": "Settings",       "icon": "\uE713", "run": "ms-settings:" },
+    { "name": "Task Manager",   "icon": "\uE9D9", "run": "taskmgr.exe" },
+    { "name": "Control Panel",  "icon": "\uE90F", "run": "control.exe" },
+    { "name": "Command Prompt", "icon": "\uE756", "run": "cmd.exe" },
+    { "name": "PowerShell",     "icon": "\uE756", "run": "powershell.exe" },
+    { "name": "Lock",           "icon": "\uE72E", "run": "rundll32.exe", "args": "user32.dll,LockWorkStation" }
   ]
 }
