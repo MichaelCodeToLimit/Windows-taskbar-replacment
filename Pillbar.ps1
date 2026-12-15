@@ -1,4 +1,4 @@
-# Pillbar - a replacement taskbar for locked-down Windows PCs. No admin needed.
+# Pillbar - a Windows 11 style replacement taskbar for locked-down PCs. No admin needed.
 param([switch]$ShowErrors)
 $ErrorActionPreference = 'Stop'
 $script:root = $PSScriptRoot
@@ -49,6 +49,7 @@ public static class PillNative {
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
@@ -88,8 +89,17 @@ public static class PillNative {
   public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
   public static void HideFromAltTab(IntPtr h) { SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x80); }
 
+  // Put the window exactly at x,y (pixels) and keep it above other windows.
+  public static void PlaceWindow(IntPtr h, int x, int y, int w, int hgt) {
+    SetWindowPos(h, new IntPtr(-1), x, y, w, hgt, 0x10 | 0x40);
+  }
+  public static void KeepTop(IntPtr h) {
+    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x2 | 0x1 | 0x10);
+  }
+
   // edge: 1 = top, 3 = bottom. Reserves screen space so maximised windows stop at the bar.
-  public static int[] DockAppBar(IntPtr hwnd, int edge, int thickness, int sw, int sh) {
+  // cover = true puts the bar at the very edge, on top of any existing taskbar.
+  public static int[] DockAppBar(IntPtr hwnd, int edge, int thickness, int sw, int sh, bool cover) {
     APPBARDATA d = new APPBARDATA();
     d.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
     d.hWnd = hwnd;
@@ -97,8 +107,10 @@ public static class PillNative {
     d.uEdge = (uint)edge;
     d.rc.left = 0; d.rc.right = sw;
     if (edge == 3) { d.rc.top = sh - thickness; d.rc.bottom = sh; } else { d.rc.top = 0; d.rc.bottom = thickness; }
-    SHAppBarMessage(2, ref d);
-    if (edge == 3) d.rc.top = d.rc.bottom - thickness; else d.rc.bottom = d.rc.top + thickness;
+    if (!cover) {
+      SHAppBarMessage(2, ref d);
+      if (edge == 3) d.rc.top = d.rc.bottom - thickness; else d.rc.bottom = d.rc.top + thickness;
+    }
     SHAppBarMessage(3, ref d);
     return new int[] { d.rc.left, d.rc.top, d.rc.right, d.rc.bottom };
   }
@@ -112,24 +124,46 @@ public static class PillNative {
 }
 '@
   }
-
   Step 'native code compiled'
   [void][PillNative]::SetProcessDPIAware()
 
   # ---------- config ----------
-  $cfgPath = Join-Path $script:root 'config.json'
-  $script:cfg = Get-Content -Raw -Encoding UTF8 $cfgPath | ConvertFrom-Json
+  $script:cfg = Get-Content -Raw -Encoding UTF8 (Join-Path $script:root 'config.json') | ConvertFrom-Json
   Step 'config loaded'
-  $script:barH = if ($cfg.height) { [double]$cfg.height } else { 52 }
-  $script:accent = if ($cfg.accent) { $cfg.accent } else { '#7C5CFF' }
+  $script:barH = if ($cfg.height) { [double]$cfg.height } else { 48 }
+  $script:cover = if ($cfg.PSObject.Properties.Name -contains 'coverTaskbar') { [bool]$cfg.coverTaskbar } else { $true }
   $script:bc = New-Object Windows.Media.BrushConverter
-  $script:accentBrush = $script:bc.ConvertFromString($script:accent)
-  $script:textBrush = $script:bc.ConvertFromString('#E8EAF4')
-  $script:dimBrush = $script:bc.ConvertFromString('#9AA0B8')
-  $script:glyphFont = New-Object Windows.Media.FontFamily('Segoe MDL2 Assets, Segoe UI Emoji, Segoe UI')
+
+  # ---------- theme (follows Windows light/dark) ----------
+  $light = $false
+  $themeName = if ($cfg.theme) { [string]$cfg.theme } else { 'auto' }
+  if ($themeName -eq 'light') { $light = $true }
+  elseif ($themeName -eq 'auto') {
+    try {
+      $v = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction Stop).SystemUsesLightTheme
+      $light = ($v -eq 1)
+    } catch { }
+  }
+  if ($light) {
+    $pal = @{ BarBg = '#F2EEF1F8'; Border = '#18000000'; Hover = '#12000000'; Press = '#0A000000'; Fg = '#1B1B1B'; Fg2 = '#5C5C5C';
+              Accent = '#005FB8'; Inactive = '#7A7A7A'; Logo = '#0078D4'; PopBg = '#F7F3F3F3'; PopBorder = '#22000000';
+              SearchBg = '#E6FFFFFF'; FooterBg = '#F0E6E9EF'; Tile = '#0F000000' }
+  } else {
+    $pal = @{ BarBg = '#F2202020'; Border = '#18FFFFFF'; Hover = '#1AFFFFFF'; Press = '#0DFFFFFF'; Fg = '#FFFFFF'; Fg2 = '#C8C8C8';
+              Accent = '#60CDFF'; Inactive = '#9B9B9B'; Logo = '#4CC2FF'; PopBg = '#F72C2C2C'; PopBorder = '#2AFFFFFF';
+              SearchBg = '#1FFFFFFF'; FooterBg = '#F41C1C1C'; Tile = '#14FFFFFF' }
+  }
+  if ($cfg.accent) { $pal.Accent = [string]$cfg.accent; $pal.Logo = [string]$cfg.accent }
+  $script:pal = $pal
+  function Get-Brush([string]$c) { return $script:bc.ConvertFromString($c) }
+  $script:fgBrush = Get-Brush $pal.Fg
+  $script:fg2Brush = Get-Brush $pal.Fg2
+  $script:accentBrush = Get-Brush $pal.Accent
+  $script:inactiveBrush = Get-Brush $pal.Inactive
+  $script:glyphFont = New-Object Windows.Media.FontFamily('Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI Emoji, Segoe UI')
 
   # ---------- window ----------
-  [xml]$xaml = @'
+  $xamlText = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
@@ -139,78 +173,92 @@ public static class PillNative {
   <Window.Resources>
     <Style x:Key="Chip" TargetType="Button">
       <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="Foreground" Value="#E8EAF4"/>
+      <Setter Property="Foreground" Value="@@FG@@"/>
       <Setter Property="Padding" Value="10,0"/>
-      <Setter Property="Margin" Value="2,0"/>
-      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="1,0"/>
+      <Setter Property="Cursor" Value="Arrow"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
               <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF"/></Trigger>
-              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Background" Value="#40FFFFFF"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="@@HOVER@@"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Background" Value="@@PRESS@@"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
     </Style>
   </Window.Resources>
-  <Border BorderThickness="0,1,0,0" BorderBrush="#2EFFFFFF">
-    <Border.Background>
-      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#F2232845" Offset="0"/>
-        <GradientStop Color="#F20D0F1B" Offset="1"/>
-      </LinearGradientBrush>
-    </Border.Background>
-    <Grid Margin="10,0">
+  <Border x:Name="Root" Background="@@BARBG@@" BorderBrush="@@BORDER@@" BorderThickness="0,1,0,0">
+    <Grid Margin="6,0">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto"/>
-        <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-        <Button x:Name="StartBtn" Style="{StaticResource Chip}" Width="42" Height="40" Padding="0" ToolTip="Menu">
-          <UniformGrid Rows="2" Columns="2" Width="18" Height="18">
-            <Border x:Name="T1" CornerRadius="3" Margin="1"/>
-            <Border x:Name="T2" CornerRadius="3" Margin="1"/>
-            <Border x:Name="T3" CornerRadius="3" Margin="1"/>
-            <Border x:Name="T4" CornerRadius="3" Margin="1"/>
+      <StackPanel x:Name="Center" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <Button x:Name="StartBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Start">
+          <UniformGrid Rows="2" Columns="2" Width="17" Height="17">
+            <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
+            <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
+            <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
+            <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
           </UniformGrid>
         </Button>
-        <StackPanel x:Name="Pinned" Orientation="Horizontal"/>
+        <Button x:Name="SearchBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Search">
+          <TextBlock x:Name="SearchGlyph" Text="&#xE721;" FontSize="16" Foreground="@@FG@@"/>
+        </Button>
+        <StackPanel x:Name="Items" Orientation="Horizontal"/>
       </StackPanel>
-      <Rectangle Grid.Column="1" Width="1" Height="24" Fill="#2EFFFFFF" Margin="8,0"/>
-      <Grid x:Name="TasksHost" Grid.Column="2" ClipToBounds="True" VerticalAlignment="Center">
-        <StackPanel x:Name="Tasks" Orientation="Horizontal" HorizontalAlignment="Left"/>
-      </Grid>
-      <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="14,0,6,0">
-        <TextBlock x:Name="ClockTime" Foreground="#F2F4FF" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Right"/>
-        <TextBlock x:Name="ClockDate" Foreground="#9AA0B8" FontSize="11" HorizontalAlignment="Right"/>
+      <StackPanel x:Name="Tray" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <Button x:Name="LangBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="Input language">
+          <TextBlock x:Name="LangText" FontSize="12" Foreground="@@FG@@"/>
+        </Button>
+        <Button x:Name="WifiBtn" Style="{StaticResource Chip}" Height="40" Width="34" Padding="0" ToolTip="Network">
+          <TextBlock x:Name="WifiGlyph" Text="&#xE701;" FontSize="15" Foreground="@@FG@@"/>
+        </Button>
+        <Button x:Name="VolBtn" Style="{StaticResource Chip}" Height="40" Width="34" Padding="0" ToolTip="Sound">
+          <TextBlock x:Name="VolGlyph" Text="&#xE767;" FontSize="15" Foreground="@@FG@@"/>
+        </Button>
+        <Button x:Name="ClockBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="Date and time">
+          <StackPanel>
+            <TextBlock x:Name="ClockTime" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right"/>
+            <TextBlock x:Name="ClockDate" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="DesktopBtn" Style="{StaticResource Chip}" Width="8" Height="48" Padding="0" Margin="2,0,0,0" ToolTip="Show desktop"/>
       </StackPanel>
     </Grid>
   </Border>
 </Window>
 '@
+  $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo)
+  [xml]$xaml = $xamlText
   $script:win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
   $win = $script:win
   Step 'window created'
-  $script:tasks = $win.FindName('Tasks')
-  $script:tasksHost = $win.FindName('TasksHost')
-  $startBtn = $win.FindName('StartBtn')
-  $pinnedPanel = $win.FindName('Pinned')
-  $clockTime = $win.FindName('ClockTime')
-  $clockDate = $win.FindName('ClockDate')
+  $script:items = $win.FindName('Items')
   $script:chip = $win.FindResource('Chip')
+  $startBtn = $win.FindName('StartBtn')
+  $searchBtn = $win.FindName('SearchBtn')
+  $script:clockTime = $win.FindName('ClockTime')
+  $script:clockDate = $win.FindName('ClockDate')
+  $langText = $win.FindName('LangText')
   $win.Height = $script:barH
-  foreach ($pair in @(@('T1', 1.0), @('T2', 0.7), @('T3', 0.7), @('T4', 0.45))) {
-    $b = $win.FindName($pair[0]); $b.Background = $script:accentBrush.Clone(); $b.Opacity = $pair[1]
+  $win.Left = -32000; $win.Top = -32000   # start off-screen; Dock-Bar moves it into place
+  $isTop = ($cfg.position -eq 'top')
+  if ($isTop) { $win.FindName('Root').BorderThickness = New-Object Windows.Thickness(0, 0, 0, 1) }
+  if ($cfg.align -eq 'left') {
+    $center = $win.FindName('Center')
+    [Windows.Controls.Grid]::SetColumn($center, 0)
+    $center.HorizontalAlignment = 'Left'
   }
+  try { $langText.Text = [System.Globalization.CultureInfo]::CurrentUICulture.ThreeLetterISOLanguageName.ToUpper() } catch { $langText.Text = 'ENG' }
 
   function New-Glyph($g, $size, $brush) {
     $t = New-Object Windows.Controls.TextBlock
@@ -228,181 +276,302 @@ public static class PillNative {
     }
   }
 
-  # ---------- pinned buttons ----------
-  foreach ($it in @($cfg.pinned)) {
-    $btn = New-Object Windows.Controls.Button
-    $btn.Style = $script:chip; $btn.Width = 40; $btn.Height = 40; $btn.Padding = New-Object Windows.Thickness(0)
-    $btn.Content = New-Glyph $it.icon 17 $script:textBrush
-    $btn.ToolTip = $it.name; $btn.Tag = $it
-    $btn.Add_Click({ param($s, $e) Invoke-Launch $s.Tag })
-    [void]$pinnedPanel.Children.Add($btn)
+  function Invoke-RunText([string]$cmd) {
+    try { Start-Process -FilePath $cmd -ErrorAction Stop }
+    catch { try { Start-Process ('https://www.bing.com/search?q=' + [Uri]::EscapeDataString($cmd)) } catch { } }
   }
 
-  # ---------- start menu popup ----------
-  $popup = New-Object Windows.Controls.Primitives.Popup
-  $popup.AllowsTransparency = $true; $popup.StaysOpen = $false
-  $popup.PlacementTarget = $startBtn
-  $popup.Placement = if ($cfg.position -eq 'top') { 'Bottom' } else { 'Top' }
-  $popup.PopupAnimation = 'Fade'
-
-  $outer = New-Object Windows.Controls.Border
-  $outer.Margin = New-Object Windows.Thickness(14)
-  $outer.Background = $script:bc.ConvertFromString('#F4171A2C')
-  $outer.BorderBrush = $script:bc.ConvertFromString('#33FFFFFF'); $outer.BorderThickness = New-Object Windows.Thickness(1)
-  $outer.CornerRadius = New-Object Windows.CornerRadius(14); $outer.Padding = New-Object Windows.Thickness(8)
-  $outer.Width = 280
-  $shadow = New-Object Windows.Media.Effects.DropShadowEffect
-  $shadow.BlurRadius = 24; $shadow.ShadowDepth = 4; $shadow.Opacity = 0.5
-  $outer.Effect = $shadow
-  $stack = New-Object Windows.Controls.StackPanel
-  $outer.Child = $stack
-
-  $head = New-Object Windows.Controls.TextBlock
-  $head.Text = 'APPS'; $head.FontSize = 10.5; $head.FontWeight = 'SemiBold'
-  $head.Foreground = $script:dimBrush; $head.Margin = New-Object Windows.Thickness(10, 6, 0, 6)
-  [void]$stack.Children.Add($head)
-
-  foreach ($it in @($cfg.menu)) {
-    $btn = New-Object Windows.Controls.Button
-    $btn.Style = $script:chip; $btn.Height = 38; $btn.HorizontalContentAlignment = 'Left'
-    $btn.Padding = New-Object Windows.Thickness(10, 0, 10, 0); $btn.Margin = New-Object Windows.Thickness(0, 1, 0, 1)
-    $row = New-Object Windows.Controls.StackPanel; $row.Orientation = 'Horizontal'
-    $g = New-Glyph $it.icon 16 $script:accentBrush; $g.Width = 28
-    $n = New-Object Windows.Controls.TextBlock
-    $n.Text = $it.name; $n.Foreground = $script:textBrush; $n.FontSize = 13; $n.VerticalAlignment = 'Center'
-    [void]$row.Children.Add($g); [void]$row.Children.Add($n)
-    $btn.Content = $row; $btn.Tag = $it
-    $btn.Add_Click({ param($s, $e) $script:popup.IsOpen = $false; Invoke-Launch $s.Tag })
-    [void]$stack.Children.Add($btn)
-  }
-
-  $sep = New-Object Windows.Controls.Border
-  $sep.Height = 1; $sep.Background = $script:bc.ConvertFromString('#26FFFFFF'); $sep.Margin = New-Object Windows.Thickness(4, 8, 4, 8)
-  [void]$stack.Children.Add($sep)
-
-  $runLbl = New-Object Windows.Controls.TextBlock
-  $runLbl.Text = 'RUN  (type a program, folder or link, then press Enter)'; $runLbl.FontSize = 10.5; $runLbl.FontWeight = 'SemiBold'
-  $runLbl.Foreground = $script:dimBrush; $runLbl.Margin = New-Object Windows.Thickness(10, 0, 0, 6)
-  [void]$stack.Children.Add($runLbl)
-
-  $runWrap = New-Object Windows.Controls.Border
-  $runWrap.CornerRadius = New-Object Windows.CornerRadius(9); $runWrap.Background = $script:bc.ConvertFromString('#1FFFFFFF')
-  $runWrap.Margin = New-Object Windows.Thickness(2, 0, 2, 6)
-  $script:runBox = New-Object Windows.Controls.TextBox
-  $runBox.Background = [Windows.Media.Brushes]::Transparent; $runBox.BorderThickness = New-Object Windows.Thickness(0)
-  $runBox.Foreground = [Windows.Media.Brushes]::White; $runBox.CaretBrush = $script:accentBrush
-  $runBox.FontSize = 13; $runBox.Padding = New-Object Windows.Thickness(10, 8, 10, 8)
-  $runBox.Add_KeyDown({
-    param($s, $e)
-    if ($e.Key -eq 'Return' -and $s.Text.Trim()) {
-      $cmd = $s.Text.Trim(); $s.Text = ''; $script:popup.IsOpen = $false
-      Invoke-Launch ([pscustomobject]@{ name = $cmd; run = $cmd })
-    }
-  })
-  $runWrap.Child = $runBox
-  [void]$stack.Children.Add($runWrap)
-
-  $quit = New-Object Windows.Controls.Button
-  $quit.Style = $script:chip; $quit.Height = 34; $quit.HorizontalContentAlignment = 'Left'
-  $quit.Padding = New-Object Windows.Thickness(10, 0, 10, 0)
-  $qrow = New-Object Windows.Controls.StackPanel; $qrow.Orientation = 'Horizontal'
-  $qg = New-Glyph ([string][char]0xE711) 13 $script:dimBrush; $qg.Width = 28
-  $qt = New-Object Windows.Controls.TextBlock; $qt.Text = 'Quit Pillbar'; $qt.Foreground = $script:dimBrush; $qt.FontSize = 12.5; $qt.VerticalAlignment = 'Center'
-  [void]$qrow.Children.Add($qg); [void]$qrow.Children.Add($qt)
-  $quit.Content = $qrow
-  $quit.Add_Click({ $script:popup.IsOpen = $false; $script:win.Close() })
-  [void]$stack.Children.Add($quit)
-
-  Step 'menu built'
-  $popup.Child = $outer
-  $script:popup = $popup
-  $popup.Add_Opened({ [void]$script:runBox.Dispatcher.BeginInvoke([Action]{ [void]$script:runBox.Focus() }) })
-  $startBtn.Add_Click({ $script:popup.IsOpen = -not $script:popup.IsOpen })
-
-  # ---------- running windows ----------
+  # ---------- icons ----------
   $script:iconCache = @{}
-  function Get-AppIcon([uint32]$procId) {
+  function Get-FileIcon([string]$path) {
+    if (-not $path) { return $null }
+    if ($script:iconCache.ContainsKey($path)) { return $script:iconCache[$path] }
+    $res = $null
     try {
-      $path = [Diagnostics.Process]::GetProcessById($procId).MainModule.FileName
-      if ($script:iconCache.ContainsKey($path)) { return $script:iconCache[$path] }
       $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($path)
       $src = [Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon($ico.Handle, [Windows.Int32Rect]::Empty, [Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
       $src.Freeze()
-      $script:iconCache[$path] = $src
-      return $src
-    } catch { return $null }
+      $res = $src
+    } catch { }
+    $script:iconCache[$path] = $res
+    return $res
+  }
+
+  $script:procCache = @{}
+  function Get-ProcInfo([uint32]$procId) {
+    if ($script:procCache.ContainsKey($procId)) { return $script:procCache[$procId] }
+    $name = ''; $path = $null
+    try {
+      $p = [Diagnostics.Process]::GetProcessById($procId)
+      $name = $p.ProcessName
+      try { $path = $p.MainModule.FileName } catch { }
+    } catch { }
+    $o = [pscustomobject]@{ Name = $name; Path = $path }
+    $script:procCache[$procId] = $o
+    return $o
+  }
+
+  function Resolve-Exe([string]$run) {
+    if (-not $run) { return $null }
+    if ($run -match '^[A-Za-z][A-Za-z0-9+.\-]+:') { return $null }   # link or ms-settings: style address
+    if (Test-Path -LiteralPath $run -PathType Leaf) { return (Resolve-Path -LiteralPath $run).Path }
+    $c = Get-Command $run -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c) { return $c.Source }
+    foreach ($hive in 'HKLM', 'HKCU') {
+      try {
+        $k = "${hive}:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$run"
+        $v = (Get-ItemProperty -LiteralPath $k -ErrorAction Stop).'(default)'
+        if ($v) { return $v.Trim('"') }
+      } catch { }
+    }
+    return $null
+  }
+
+  # ---------- pinned apps ----------
+  $script:pins = @()
+  foreach ($it in @($cfg.pinned)) {
+    $exe = Resolve-Exe $it.run
+    $key = ''
+    if ($exe) { $key = [IO.Path]::GetFileNameWithoutExtension($exe).ToLower() }
+    $script:pins += [pscustomobject]@{ Item = $it; Icon = (Get-FileIcon $exe); Key = $key }
+  }
+  Step "pinned apps ready ($($script:pins.Count))"
+
+  # ---------- taskbar buttons ----------
+  function New-IconButton($icon, $glyph, $tip, $state, $tag) {
+    $btn = New-Object Windows.Controls.Button
+    $btn.Style = $script:chip; $btn.Width = 44; $btn.Height = 40; $btn.Padding = New-Object Windows.Thickness(0)
+    $btn.Margin = New-Object Windows.Thickness(1, 0, 1, 0)
+    $btn.ToolTip = $tip; $btn.Tag = $tag
+    $g = New-Object Windows.Controls.Grid; $g.Width = 44; $g.Height = 40
+    if ($icon) {
+      $img = New-Object Windows.Controls.Image
+      $img.Source = $icon; $img.Width = 24; $img.Height = 24
+      $img.HorizontalAlignment = 'Center'; $img.VerticalAlignment = 'Center'; $img.Margin = New-Object Windows.Thickness(0, 0, 0, 3)
+      [Windows.Media.RenderOptions]::SetBitmapScalingMode($img, 'HighQuality')
+      [void]$g.Children.Add($img)
+    } else {
+      $gl = New-Glyph $glyph 18 $script:fgBrush
+      $gl.Margin = New-Object Windows.Thickness(0, 0, 0, 3)
+      [void]$g.Children.Add($gl)
+    }
+    if ($state -ne 'none') {
+      $bar = New-Object Windows.Shapes.Rectangle
+      $bar.Height = 3; $bar.RadiusX = 1.5; $bar.RadiusY = 1.5
+      $bar.VerticalAlignment = 'Bottom'; $bar.HorizontalAlignment = 'Center'; $bar.Margin = New-Object Windows.Thickness(0, 0, 0, 2)
+      if ($state -eq 'active') { $bar.Width = 16; $bar.Fill = $script:accentBrush } else { $bar.Width = 6; $bar.Fill = $script:inactiveBrush }
+      [void]$g.Children.Add($bar)
+    }
+    $btn.Content = $g
+    return $btn
   }
 
   $script:lastFg = [IntPtr]::Zero
   $script:lastSig = ''
 
-  function Switch-Window([IntPtr]$h) {
-    if ($h -eq $script:lastFg -and -not [PillNative]::IsMinimized($h)) { [PillNative]::Minimize($h) }
-    else { [PillNative]::Activate($h); $script:lastFg = $h }
-    $script:lastSig = ''
-    Update-Tasks
+  function Select-Window($hs) {
+    $hs = @($hs)
+    $idx = -1
+    for ($i = 0; $i -lt $hs.Count; $i++) { if ($hs[$i] -eq $script:lastFg) { $idx = $i; break } }
+    if ($idx -ge 0 -and -not [PillNative]::IsMinimized($hs[$idx])) {
+      if ($hs.Count -gt 1) { $next = $hs[($idx + 1) % $hs.Count]; [PillNative]::Activate($next); $script:lastFg = $next }
+      else { [PillNative]::Minimize($hs[$idx]) }
+    } else {
+      [PillNative]::Activate($hs[0]); $script:lastFg = $hs[0]
+    }
   }
 
-  function Update-Tasks {
-    $list = @([PillNative]::GetWindows($script:ownPid))
-    $avail = $script:tasksHost.ActualWidth
-    $sig = "$([int]($avail / 20))|$($script:lastFg)|" + (($list | ForEach-Object { "$($_.Handle)~$($_.Title)~$($_.Minimized)" }) -join '|')
+  function Invoke-ItemClick($t) {
+    $hs = @($t.Handles)
+    if ($hs.Count -eq 0) { if ($t.Item) { Invoke-Launch $t.Item } }
+    else { Select-Window $hs }
+    $script:lastSig = ''
+    Update-Items
+  }
+
+  function Update-Items {
+    $raw = @([PillNative]::GetWindows($script:ownPid))
+    $wins = @()
+    foreach ($w in $raw) {
+      $info = Get-ProcInfo $w.Pid
+      $wins += [pscustomobject]@{ Handle = $w.Handle; Title = $w.Title; Minimized = $w.Minimized; Name = $info.Name.ToLower(); Path = $info.Path }
+    }
+    $sig = "$($script:lastFg)|" + (($wins | ForEach-Object { "$($_.Handle)~$($_.Title)~$($_.Minimized)" }) -join '|')
     if ($sig -eq $script:lastSig) { return }
     $script:lastSig = $sig
-    $script:tasks.Children.Clear()
-    $n = $list.Count
-    $w = 190
-    if ($n -gt 0) { $w = [Math]::Max(46, [Math]::Min(190, ($avail - 8) / $n - 4)) }
-    foreach ($wi in $list) {
-      $isActive = ($wi.Handle -eq $script:lastFg) -and (-not $wi.Minimized)
-      $btn = New-Object Windows.Controls.Button
-      $btn.Style = $script:chip; $btn.Width = $w; $btn.Height = 40; $btn.Padding = New-Object Windows.Thickness(10, 0, 8, 0)
-      $btn.Tag = $wi.Handle; $btn.ToolTip = $wi.Title
-      if ($isActive) { $btn.Background = $script:bc.ConvertFromString('#24FFFFFF') }
-
-      $grid = New-Object Windows.Controls.Grid; $grid.Height = 40
-      $row = New-Object Windows.Controls.StackPanel; $row.Orientation = 'Horizontal'; $row.VerticalAlignment = 'Center'
-      $row.HorizontalAlignment = if ($w -lt 90) { 'Center' } else { 'Left' }
-      $ic = Get-AppIcon $wi.Pid
-      if ($ic) {
-        $img = New-Object Windows.Controls.Image
-        $img.Source = $ic; $img.Width = 20; $img.Height = 20
-        [Windows.Media.RenderOptions]::SetBitmapScalingMode($img, 'HighQuality')
-        if ($wi.Minimized) { $img.Opacity = 0.6 }
-        [void]$row.Children.Add($img)
-      } else {
-        $badge = New-Object Windows.Controls.Border
-        $badge.Width = 20; $badge.Height = 20; $badge.CornerRadius = New-Object Windows.CornerRadius(6)
-        $badge.Background = $script:accentBrush
-        $badge.Child = New-Glyph ($wi.Title.Substring(0, 1).ToUpper()) 11 ([Windows.Media.Brushes]::White)
-        $badge.Child.FontFamily = New-Object Windows.Media.FontFamily('Segoe UI')
-        [void]$row.Children.Add($badge)
+    $script:items.Children.Clear()
+    $used = @{}
+    foreach ($pin in $script:pins) {
+      $mine = @()
+      if ($pin.Key) { $mine = @($wins | Where-Object { $_.Name -eq $pin.Key }) }
+      foreach ($m in $mine) { $used["$($m.Handle)"] = $true }
+      $state = 'none'
+      if ($mine.Count -gt 0) {
+        $state = 'open'
+        foreach ($m in $mine) { if ($m.Handle -eq $script:lastFg -and -not $m.Minimized) { $state = 'active' } }
       }
-      if ($w -ge 90) {
-        $t = New-Object Windows.Controls.TextBlock
-        $t.Text = $wi.Title; $t.FontSize = 12.5; $t.Margin = New-Object Windows.Thickness(9, 0, 0, 0)
-        $t.TextTrimming = 'CharacterEllipsis'; $t.MaxWidth = [Math]::Max(20, $w - 52); $t.VerticalAlignment = 'Center'
-        $t.Foreground = if ($wi.Minimized) { $script:dimBrush } else { $script:textBrush }
-        [void]$row.Children.Add($t)
-      }
-      [void]$grid.Children.Add($row)
-
-      $bar = New-Object Windows.Shapes.Rectangle
-      $bar.Height = 3; $bar.Width = if ($isActive) { 22 } else { 8 }; $bar.RadiusX = 1.5; $bar.RadiusY = 1.5
-      $bar.Fill = $script:accentBrush; $bar.Opacity = if ($isActive) { 1 } else { 0.45 }
-      $bar.VerticalAlignment = 'Bottom'; $bar.HorizontalAlignment = 'Center'; $bar.Margin = New-Object Windows.Thickness(0, 0, 0, 1)
-      [void]$grid.Children.Add($bar)
-      $btn.Content = $grid
-
-      $btn.Add_Click({ param($s, $e) Switch-Window $s.Tag })
+      $tag = [pscustomobject]@{ Item = $pin.Item; Handles = @($mine | ForEach-Object { $_.Handle }) }
+      $btn = New-IconButton $pin.Icon $pin.Item.icon $pin.Item.name $state $tag
+      $btn.Add_Click({ param($s, $e) try { Invoke-ItemClick $s.Tag } catch { Step "click error: $($_ | Out-String)" } })
+      [void]$script:items.Children.Add($btn)
+    }
+    foreach ($w in $wins) {
+      if ($used.ContainsKey("$($w.Handle)")) { continue }
+      $state = 'open'
+      if ($w.Handle -eq $script:lastFg -and -not $w.Minimized) { $state = 'active' }
+      $tag = [pscustomobject]@{ Item = $null; Handles = @($w.Handle) }
+      $btn = New-IconButton (Get-FileIcon $w.Path) ([string][char]0xE737) $w.Title $state $tag
+      $btn.Add_Click({ param($s, $e) try { Invoke-ItemClick $s.Tag } catch { Step "click error: $($_ | Out-String)" } })
       $cm = New-Object Windows.Controls.ContextMenu
-      $mi = New-Object Windows.Controls.MenuItem; $mi.Header = 'Close window'; $mi.Tag = $wi.Handle
+      $mi = New-Object Windows.Controls.MenuItem; $mi.Header = 'Close window'; $mi.Tag = $w.Handle
       $mi.Add_Click({ param($s, $e) [PillNative]::Close($s.Tag); $script:lastSig = '' })
       [void]$cm.Items.Add($mi)
       $btn.ContextMenu = $cm
-      [void]$script:tasks.Children.Add($btn)
+      [void]$script:items.Children.Add($btn)
     }
   }
+
+  # ---------- start menu ----------
+  $popup = New-Object Windows.Controls.Primitives.Popup
+  $popup.AllowsTransparency = $true; $popup.StaysOpen = $false
+  $popup.PlacementTarget = $win
+  $popup.Placement = if ($isTop) { 'Bottom' } else { 'Top' }
+  $popup.PopupAnimation = 'Fade'
+  $script:popup = $popup
+  $popW = 560
+
+  $outer = New-Object Windows.Controls.Border
+  $outer.Margin = New-Object Windows.Thickness(14, 14, 14, 10)
+  $outer.Width = $popW
+  $outer.Background = Get-Brush $pal.PopBg
+  $outer.BorderBrush = Get-Brush $pal.PopBorder; $outer.BorderThickness = New-Object Windows.Thickness(1)
+  $outer.CornerRadius = New-Object Windows.CornerRadius(8)
+  $shadow = New-Object Windows.Media.Effects.DropShadowEffect
+  $shadow.BlurRadius = 28; $shadow.ShadowDepth = 6; $shadow.Opacity = 0.35
+  $outer.Effect = $shadow
+  $stack = New-Object Windows.Controls.StackPanel
+  $outer.Child = $stack
+
+  $top = New-Object Windows.Controls.Border
+  $top.Padding = New-Object Windows.Thickness(28, 26, 28, 20)
+  $topStack = New-Object Windows.Controls.StackPanel
+  $top.Child = $topStack
+  [void]$stack.Children.Add($top)
+
+  # search / run box
+  $searchWrap = New-Object Windows.Controls.Border
+  $searchWrap.Height = 38; $searchWrap.CornerRadius = New-Object Windows.CornerRadius(19)
+  $searchWrap.Background = Get-Brush $pal.SearchBg
+  $searchWrap.BorderBrush = Get-Brush $pal.PopBorder; $searchWrap.BorderThickness = New-Object Windows.Thickness(1)
+  $sg = New-Object Windows.Controls.Grid
+  $sIcon = New-Glyph ([string][char]0xE721) 14 $script:fg2Brush
+  $sIcon.HorizontalAlignment = 'Left'; $sIcon.Margin = New-Object Windows.Thickness(15, 0, 0, 0)
+  $script:runBox = New-Object Windows.Controls.TextBox
+  $runBox.Background = [Windows.Media.Brushes]::Transparent; $runBox.BorderThickness = New-Object Windows.Thickness(0)
+  $runBox.Foreground = $script:fgBrush; $runBox.CaretBrush = $script:fgBrush; $runBox.FontSize = 13.5
+  $runBox.VerticalContentAlignment = 'Center'; $runBox.Margin = New-Object Windows.Thickness(42, 0, 14, 0)
+  $script:runHint = New-Object Windows.Controls.TextBlock
+  $runHint.Text = 'Type to open an app, folder or link, or search the web'
+  $runHint.Foreground = $script:fg2Brush; $runHint.FontSize = 13.5; $runHint.IsHitTestVisible = $false
+  $runHint.VerticalAlignment = 'Center'; $runHint.Margin = New-Object Windows.Thickness(43, 0, 14, 0)
+  [void]$sg.Children.Add($sIcon); [void]$sg.Children.Add($runHint); [void]$sg.Children.Add($runBox)
+  $searchWrap.Child = $sg
+  [void]$topStack.Children.Add($searchWrap)
+  $runBox.Add_TextChanged({ $script:runHint.Visibility = if ($script:runBox.Text.Length -gt 0) { 'Collapsed' } else { 'Visible' } })
+  $runBox.Add_KeyDown({
+    param($s, $e)
+    if ($e.Key -eq 'Escape') { $script:popup.IsOpen = $false; return }
+    if ($e.Key -eq 'Return' -and $s.Text.Trim()) {
+      $cmd = $s.Text.Trim(); $s.Text = ''; $script:popup.IsOpen = $false
+      Invoke-RunText $cmd
+    }
+  })
+
+  $pinnedLbl = New-Object Windows.Controls.TextBlock
+  $pinnedLbl.Text = 'Pinned'; $pinnedLbl.FontSize = 14; $pinnedLbl.FontWeight = 'SemiBold'
+  $pinnedLbl.Foreground = $script:fgBrush; $pinnedLbl.Margin = New-Object Windows.Thickness(4, 24, 0, 12)
+  [void]$topStack.Children.Add($pinnedLbl)
+
+  $grid = New-Object Windows.Controls.Primitives.UniformGrid
+  $grid.Columns = 6
+  foreach ($it in @($cfg.menu)) {
+    $btn = New-Object Windows.Controls.Button
+    $btn.Style = $script:chip; $btn.Height = 84; $btn.Margin = New-Object Windows.Thickness(1)
+    $btn.Padding = New-Object Windows.Thickness(2, 6, 2, 6); $btn.Tag = $it
+    $col = New-Object Windows.Controls.StackPanel
+    $ic = Get-FileIcon (Resolve-Exe $it.run)
+    if ($ic) {
+      $img = New-Object Windows.Controls.Image
+      $img.Source = $ic; $img.Width = 32; $img.Height = 32; $img.HorizontalAlignment = 'Center'
+      [Windows.Media.RenderOptions]::SetBitmapScalingMode($img, 'HighQuality')
+      [void]$col.Children.Add($img)
+    } else {
+      $gl = New-Glyph $it.icon 26 $script:accentBrush; $gl.Height = 32
+      [void]$col.Children.Add($gl)
+    }
+    $n = New-Object Windows.Controls.TextBlock
+    $n.Text = $it.name; $n.Foreground = $script:fgBrush; $n.FontSize = 12; $n.TextAlignment = 'Center'
+    $n.TextTrimming = 'CharacterEllipsis'; $n.MaxWidth = 76; $n.Margin = New-Object Windows.Thickness(0, 8, 0, 0)
+    [void]$col.Children.Add($n)
+    $btn.Content = $col
+    $btn.Add_Click({ param($s, $e) $script:popup.IsOpen = $false; Invoke-Launch $s.Tag })
+    [void]$grid.Children.Add($btn)
+  }
+  [void]$topStack.Children.Add($grid)
+
+  # footer: user name, lock, quit
+  $footer = New-Object Windows.Controls.Border
+  $footer.Background = Get-Brush $pal.FooterBg
+  $footer.CornerRadius = New-Object Windows.CornerRadius(0, 0, 8, 8)
+  $footer.Padding = New-Object Windows.Thickness(28, 12, 20, 12)
+  $fg = New-Object Windows.Controls.Grid
+  $who = New-Object Windows.Controls.StackPanel; $who.Orientation = 'Horizontal'; $who.HorizontalAlignment = 'Left'
+  $av = New-Object Windows.Controls.Border
+  $av.Width = 30; $av.Height = 30; $av.CornerRadius = New-Object Windows.CornerRadius(15); $av.Background = Get-Brush $pal.Tile
+  $av.Child = New-Glyph ([string][char]0xE77B) 14 $script:fgBrush
+  $nm = New-Object Windows.Controls.TextBlock
+  $nm.Text = $env:USERNAME; $nm.Foreground = $script:fgBrush; $nm.FontSize = 13; $nm.VerticalAlignment = 'Center'; $nm.Margin = New-Object Windows.Thickness(10, 0, 0, 0)
+  [void]$who.Children.Add($av); [void]$who.Children.Add($nm)
+  $acts = New-Object Windows.Controls.StackPanel; $acts.Orientation = 'Horizontal'; $acts.HorizontalAlignment = 'Right'
+  $lock = New-Object Windows.Controls.Button
+  $lock.Style = $script:chip; $lock.Width = 38; $lock.Height = 34; $lock.Padding = New-Object Windows.Thickness(0)
+  $lock.Content = New-Glyph ([string][char]0xE72E) 15 $script:fgBrush; $lock.ToolTip = 'Lock'
+  $lock.Add_Click({ $script:popup.IsOpen = $false; Start-Process rundll32.exe -ArgumentList 'user32.dll,LockWorkStation' })
+  $quit = New-Object Windows.Controls.Button
+  $quit.Style = $script:chip; $quit.Width = 38; $quit.Height = 34; $quit.Padding = New-Object Windows.Thickness(0)
+  $quit.Content = New-Glyph ([string][char]0xE7E8) 15 $script:fgBrush; $quit.ToolTip = 'Quit Pillbar'
+  $quit.Add_Click({ $script:popup.IsOpen = $false; $script:win.Close() })
+  [void]$acts.Children.Add($lock); [void]$acts.Children.Add($quit)
+  [void]$fg.Children.Add($who); [void]$fg.Children.Add($acts)
+  $footer.Child = $fg
+  [void]$stack.Children.Add($footer)
+  $popup.Child = $outer
+  Step 'menu built'
+
+  $script:popupClosedAt = [DateTime]::MinValue
+  $popup.Add_Closed({ $script:popupClosedAt = Get-Date })
+  $popup.Add_Opened({ [void]$script:runBox.Dispatcher.BeginInvoke([Action]{ [void]$script:runBox.Focus() }) })
+  function Show-Menu {
+    if (((Get-Date) - $script:popupClosedAt).TotalMilliseconds -lt 250) { return }   # click that just closed it
+    if ($script:popup.IsOpen) { $script:popup.IsOpen = $false; return }
+    $w = $script:win.ActualWidth
+    $total = $script:popW + 28
+    $y = 0; if ($script:isTop) { $y = $script:win.ActualHeight }
+    $script:popup.PlacementRectangle = New-Object Windows.Rect((($w - $total) / 2), $y, $total, 0)
+    $script:popup.IsOpen = $true
+  }
+  $script:popW = $popW
+  $script:isTop = $isTop
+  $startBtn.Add_Click({ try { Show-Menu } catch { Step "menu error: $($_ | Out-String)" } })
+  $searchBtn.Add_Click({ try { Show-Menu } catch { Step "menu error: $($_ | Out-String)" } })
+
+  # ---------- tray buttons ----------
+  function Open-Link([string]$addr) { try { Start-Process $addr } catch { } }
+  $win.FindName('LangBtn').Add_Click({ Open-Link 'ms-settings:regionlanguage' })
+  $win.FindName('WifiBtn').Add_Click({ Open-Link 'ms-availablenetworks:' })
+  $win.FindName('VolBtn').Add_Click({ Open-Link 'ms-settings:sound' })
+  $win.FindName('ClockBtn').Add_Click({ Open-Link 'ms-settings:dateandtime' })
+  $win.FindName('DesktopBtn').Add_Click({ try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch { } })
 
   # ---------- docking ----------
   function Dock-Bar {
@@ -410,16 +579,16 @@ public static class PillNative {
     $barPx = [int][Math]::Round($script:barH * $scale)
     $wPx = [int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $scale)
     $hPx = [int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $scale)
-    $edge = if ($script:cfg.position -eq 'top') { 1 } else { 3 }
-    $r = [PillNative]::DockAppBar($script:hwnd, $edge, $barPx, $wPx, $hPx)
-    $script:win.Left = $r[0] / $scale; $script:win.Top = $r[1] / $scale
-    $script:win.Width = ($r[2] - $r[0]) / $scale; $script:win.Height = $barPx / $scale
+    $edge = if ($script:isTop) { 1 } else { 3 }
+    $r = [PillNative]::DockAppBar($script:hwnd, $edge, $barPx, $wPx, $hPx, $script:cover)
+    [PillNative]::PlaceWindow($script:hwnd, $r[0], $r[1], ($r[2] - $r[0]), ($r[3] - $r[1]))
     $script:screenSig = "$wPx x $hPx"
   }
 
   $script:ownPid = [uint32]$PID
   $script:scale = 1.0
   $script:docked = $false
+  $script:tick = 0
   $win.Add_Loaded({
     try {
       Step 'window loaded'
@@ -442,14 +611,19 @@ public static class PillNative {
   $timer.Add_Tick({
     try {
       $now = Get-Date
-      $fmt = if ($script:cfg.clock24h) { 'HH:mm' } else { 'h:mm tt' }
-      $script:win.FindName('ClockTime').Text = $now.ToString($fmt)
-      $script:win.FindName('ClockDate').Text = $now.ToString('ddd d MMM')
+      if ($script:cfg.clock24h -eq $true) { $tf = 'HH:mm' } elseif ($script:cfg.clock24h -eq $false) { $tf = 'h:mm tt' } else { $tf = 't' }
+      $script:clockTime.Text = $now.ToString($tf)
+      $script:clockDate.Text = $now.ToString('d')
       $f = [PillNative]::GetForegroundWindow()
       if ($f -ne $script:hwnd -and $f -ne [IntPtr]::Zero) { $script:lastFg = $f }
-      $cur = "$([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $script:scale)) x $([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $script:scale))"
-      if ($script:docked -and ($cur -ne $script:screenSig)) { Dock-Bar }
-      Update-Tasks
+      $script:tick++
+      if ($script:docked) {
+        $cur = "$([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $script:scale)) x $([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $script:scale))"
+        if ($cur -ne $script:screenSig) { Dock-Bar }
+        if ($script:tick % 6 -eq 0) { [PillNative]::KeepTop($script:hwnd) }
+      }
+      if ($script:tick % 150 -eq 0) { $script:procCache = @{} }
+      Update-Items
     } catch { if (-not $script:tickErr) { $script:tickErr = $true; Step "ERROR in timer: $($_ | Out-String)" } }
   })
   $timer.Start()

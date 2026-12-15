@@ -1,21 +1,28 @@
 {
   "position": "bottom",
-  "height": 52,
-  "accent": "#7C5CFF",
-  "clock24h": false,
+  "align": "center",
+  "theme": "auto",
+  "coverTaskbar": true,
+  "height": 48,
   "pinned": [
     { "name": "File Explorer", "icon": "\uE838", "run": "explorer.exe" },
-    { "name": "Browser",       "icon": "\uE774", "run": "https://www.google.com" },
-    { "name": "Notepad",       "icon": "\uE70F", "run": "notepad.exe" },
-    { "name": "Calculator",    "icon": "\uE8EF", "run": "calc.exe" }
+    { "name": "Microsoft Edge", "icon": "\uE774", "run": "msedge.exe" },
+    { "name": "Notepad",        "icon": "\uE70F", "run": "notepad.exe" },
+    { "name": "Calculator",     "icon": "\uE8EF", "run": "calc.exe" },
+    { "name": "Settings",       "icon": "\uE713", "run": "ms-settings:" }
   ],
   "menu": [
     { "name": "File Explorer",  "icon": "\uE838", "run": "explorer.exe" },
+    { "name": "Edge",           "icon": "\uE774", "run": "msedge.exe" },
     { "name": "Settings",       "icon": "\uE713", "run": "ms-settings:" },
+    { "name": "Notepad",        "icon": "\uE70F", "run": "notepad.exe" },
+    { "name": "Calculator",     "icon": "\uE8EF", "run": "calc.exe" },
+    { "name": "Paint",          "icon": "\uE70F", "run": "mspaint.exe" },
     { "name": "Task Manager",   "icon": "\uE9D9", "run": "taskmgr.exe" },
     { "name": "Control Panel",  "icon": "\uE90F", "run": "control.exe" },
     { "name": "Command Prompt", "icon": "\uE756", "run": "cmd.exe" },
     { "name": "PowerShell",     "icon": "\uE756", "run": "powershell.exe" },
-    { "name": "Lock",           "icon": "\uE72E", "run": "rundll32.exe", "args": "user32.dll,LockWorkStation" }
+    { "name": "Snipping Tool",  "icon": "\uE70F", "run": "SnippingTool.exe" },
+    { "name": "Run...",         "icon": "\uE756", "run": "explorer.exe", "args": "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}" }
   ]
 }
