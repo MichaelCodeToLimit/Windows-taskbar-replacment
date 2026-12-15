@@ -27,16 +27,20 @@ if /i "%~1"=="/startup" (
 if exist "%PILLBAR_DIR%\pillbar-error.log" del "%PILLBAR_DIR%\pillbar-error.log"
 if /i "%~1"=="/debug" (
   powershell -NoProfile -STA -ExecutionPolicy Bypass -File "%PILLBAR_DIR%\Pillbar.ps1" -ShowErrors
+  echo.
+  echo ---- Pillbar stopped. Trace: ----
+  if exist "%PILLBAR_DIR%\pillbar-trace.log" type "%PILLBAR_DIR%\pillbar-trace.log"
   pause
   exit /b
 )
 echo Starting Pillbar...
 start "" /min powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "%PILLBAR_DIR%\Pillbar.ps1"
-timeout /t 4 /nobreak >nul
+timeout /t 8 /nobreak >nul
 if exist "%PILLBAR_DIR%\pillbar-error.log" (
   echo.
   echo Pillbar could not start:
   type "%PILLBAR_DIR%\pillbar-error.log"
+  if exist "%PILLBAR_DIR%\pillbar-trace.log" type "%PILLBAR_DIR%\pillbar-trace.log"
   pause
 )
 exit /b
