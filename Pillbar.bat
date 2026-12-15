@@ -465,13 +465,17 @@ public static class PillNative {
   }
 
   $script:ownPid = [uint32]$PID
+  $script:scale = 1.0
+  $script:docked = $false
   $win.Add_Loaded({
     try {
       Step 'window loaded'
       $script:hwnd = (New-Object Windows.Interop.WindowInteropHelper $script:win).Handle
-      $script:scale = [PresentationSource]::FromVisual($script:win).CompositionTarget.TransformToDevice.M11
+      $src = [Windows.PresentationSource]::FromVisual($script:win)
+      if ($src) { $script:scale = $src.CompositionTarget.TransformToDevice.M11 }
       [PillNative]::HideFromAltTab($script:hwnd)
       Dock-Bar
+      $script:docked = $true
       Step "docked (screen $($script:screenSig), scale $($script:scale))"
     } catch { Step "ERROR in Loaded: $($_ | Out-String)" }
   })
@@ -491,7 +495,7 @@ public static class PillNative {
       $f = [PillNative]::GetForegroundWindow()
       if ($f -ne $script:hwnd -and $f -ne [IntPtr]::Zero) { $script:lastFg = $f }
       $cur = "$([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $script:scale)) x $([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $script:scale))"
-      if ($cur -ne $script:screenSig) { Dock-Bar }
+      if ($script:docked -and ($cur -ne $script:screenSig)) { Dock-Bar }
       Update-Tasks
     } catch { if (-not $script:tickErr) { $script:tickErr = $true; Step "ERROR in timer: $($_ | Out-String)" } }
   })
