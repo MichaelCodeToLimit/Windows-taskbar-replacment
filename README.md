@@ -3,10 +3,11 @@
 A good-looking replacement taskbar for locked-down Windows PCs. **No admin rights, no install.**
 Built for school computers where the real taskbar is blank, hidden or missing.
 
-- Shows every open window as a button. Click to switch, click again to minimise, right-click to close.
-- Pinned shortcuts, an app menu, a "Run" box and a clock.
+- Looks like the Windows 11 taskbar: centred icons, Start, a Search box, Task View, and the tray with language, Wi-Fi, volume and clock.
+- Every open window is an icon. Click to switch, click again to minimise, right-click to close. Your real pinned apps are copied over.
+- Start menu with a grid of apps and a search / run box.
+- Follows your Windows light or dark theme. Optional weather widget.
 - Reserves its own strip of screen, so maximised windows stop above it.
-- Dark glassy look with an accent colour you choose.
 - Everything is set in one file, `config.json`.
 
 ## Use it
@@ -65,15 +66,19 @@ Run `Pillbar.bat /config` to open it, edit, save, then quit and restart the bar.
 
 | Setting | What it does |
 |---|---|
-| `position` | `"bottom"` or `"top"` |
-| `height` | Bar height in pixels (default 52) |
-| `accent` | Highlight colour, e.g. `"#7C5CFF"` |
-| `clock24h` | `true` for 24-hour time |
-| `pinned` | Buttons on the bar |
-| `menu` | Items in the start menu |
+| `position` | `"bottom"` (default) or `"top"` |
+| `align` | `"center"` (Windows 11 style, default) or `"left"` |
+| `theme` | `"auto"` follows Windows light/dark (default), or `"light"` / `"dark"` |
+| `coverTaskbar` | `true` puts the bar at the very bottom of the screen, over any existing taskbar |
+| `importPinned` | `true` copies the apps pinned on your Windows taskbar. If none are found, `pinned` is used |
+| `weather` | A city name, like `"London"`, shows a weather widget on the left. Empty hides it. It looks up the city on open-meteo.com every 30 minutes and sends nothing else |
+| `accent` | Optional highlight colour, e.g. `"#7C5CFF"` |
+| `clock24h` | `true` for 24-hour time; leave out to follow Windows |
+| `pinned` | Buttons on the bar if nothing is imported |
+| `menu` | Tiles in the start menu |
 
-Each item is `{ "name": "...", "icon": "", "run": "program, folder or link", "args": "optional" }`.
-Icons use the Windows *Segoe MDL2 Assets* font ([glyph list](https://learn.microsoft.com/windows/apps/design/style/segoe-ui-symbol-font)); an emoji also works.
+Each item is `{ "name": "...", "icon": "\uE838", "run": "program, folder or link", "args": "optional" }`.
+`icon` is only used when the app has no icon of its own. It uses the Windows *Segoe Fluent Icons* font.
 
 ## Limits
 

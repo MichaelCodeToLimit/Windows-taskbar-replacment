@@ -98,6 +98,7 @@ public static class PillNative {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
   [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint msg, ref APPBARDATA d);
@@ -139,6 +140,10 @@ public static class PillNative {
   // Put the window exactly at x,y (pixels) and keep it above other windows.
   public static void PlaceWindow(IntPtr h, int x, int y, int w, int hgt) {
     SetWindowPos(h, new IntPtr(-1), x, y, w, hgt, 0x10 | 0x40);
+  }
+  public static void SendWinTab() {
+    keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x09, 0, 0, UIntPtr.Zero);
+    keybd_event(0x09, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero);
   }
   public static void KeepTop(IntPtr h) {
     SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x2 | 0x1 | 0x10);
@@ -194,11 +199,11 @@ public static class PillNative {
   if ($light) {
     $pal = @{ BarBg = '#F2EEF1F8'; Border = '#18000000'; Hover = '#12000000'; Press = '#0A000000'; Fg = '#1B1B1B'; Fg2 = '#5C5C5C';
               Accent = '#005FB8'; Inactive = '#7A7A7A'; Logo = '#0078D4'; PopBg = '#F7F3F3F3'; PopBorder = '#22000000';
-              SearchBg = '#E6FFFFFF'; FooterBg = '#F0E6E9EF'; Tile = '#0F000000' }
+              SearchBg = '#E6FFFFFF'; FooterBg = '#F0E6E9EF'; Tile = '#0F000000'; SBox = '#EBFFFFFF'; SBoxB = '#1A000000'; SBoxH = '#FFFFFFFF' }
   } else {
     $pal = @{ BarBg = '#F2202020'; Border = '#18FFFFFF'; Hover = '#1AFFFFFF'; Press = '#0DFFFFFF'; Fg = '#FFFFFF'; Fg2 = '#C8C8C8';
               Accent = '#60CDFF'; Inactive = '#9B9B9B'; Logo = '#4CC2FF'; PopBg = '#F72C2C2C'; PopBorder = '#2AFFFFFF';
-              SearchBg = '#1FFFFFFF'; FooterBg = '#F41C1C1C'; Tile = '#14FFFFFF' }
+              SearchBg = '#1FFFFFFF'; FooterBg = '#F41C1C1C'; Tile = '#14FFFFFF'; SBox = '#E63A3A3A'; SBoxB = '#1FFFFFFF'; SBoxH = '#F04A4A4A' }
   }
   if ($cfg.accent) { $pal.Accent = [string]$cfg.accent; $pal.Logo = [string]$cfg.accent }
   $script:pal = $pal
@@ -240,6 +245,23 @@ public static class PillNative {
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="SearchBox" TargetType="Button">
+      <Setter Property="Foreground" Value="@@FG@@"/>
+      <Setter Property="Cursor" Value="Arrow"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="@@SBOX@@" BorderBrush="@@SBORDER@@" BorderThickness="1" CornerRadius="17">
+              <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="@@SBOXH@@"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Window.Resources>
   <Border x:Name="Root" Background="@@BARBG@@" BorderBrush="@@BORDER@@" BorderThickness="0,1,0,0">
     <Grid Margin="6,0">
@@ -248,6 +270,13 @@ public static class PillNative {
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
+      <StackPanel x:Name="Weather" Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed">
+        <TextBlock x:Name="WeatherGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="26" VerticalAlignment="Center" Foreground="#F5A623" Text="&#xE706;"/>
+        <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+          <TextBlock x:Name="WeatherTemp" FontSize="12" Foreground="@@FG@@"/>
+          <TextBlock x:Name="WeatherDesc" FontSize="12" Foreground="@@FG@@"/>
+        </StackPanel>
+      </StackPanel>
       <StackPanel x:Name="Center" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
         <Button x:Name="StartBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Start">
           <UniformGrid Rows="2" Columns="2" Width="17" Height="17">
@@ -257,12 +286,21 @@ public static class PillNative {
             <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
           </UniformGrid>
         </Button>
-        <Button x:Name="SearchBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Search">
-          <TextBlock x:Name="SearchGlyph" Text="&#xE721;" FontSize="16" Foreground="@@FG@@"/>
+        <Button x:Name="SearchBtn" Style="{StaticResource SearchBox}" Width="216" Height="34" Margin="4,0,4,0" ToolTip="Search">
+          <Grid>
+            <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="@@FG@@" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            <TextBlock Text="Search" FontSize="13.5" Foreground="@@FG@@" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="42,0,0,0"/>
+          </Grid>
+        </Button>
+        <Button x:Name="TaskViewBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Task View">
+          <TextBlock Text="&#xE7C4;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" Foreground="@@FG@@"/>
         </Button>
         <StackPanel x:Name="Items" Orientation="Horizontal"/>
       </StackPanel>
       <StackPanel x:Name="Tray" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <Button x:Name="ChevBtn" Style="{StaticResource Chip}" Width="30" Height="40" Padding="0" ToolTip="Show hidden icons">
+          <TextBlock Text="&#xE70E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="@@FG@@"/>
+        </Button>
         <Button x:Name="LangBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="Input language">
           <TextBlock x:Name="LangText" FontSize="12" Foreground="@@FG@@"/>
         </Button>
@@ -284,7 +322,7 @@ public static class PillNative {
   </Border>
 </Window>
 '@
-  $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo)
+  $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo).Replace('@@SBOX@@', $pal.SBox).Replace('@@SBORDER@@', $pal.SBoxB).Replace('@@SBOXH@@', $pal.SBoxH)
   [xml]$xaml = $xamlText
   $script:win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
   $win = $script:win
@@ -305,6 +343,13 @@ public static class PillNative {
     [Windows.Controls.Grid]::SetColumn($center, 0)
     $center.HorizontalAlignment = 'Left'
   }
+  $script:wCity = ''
+  if ($cfg.weather) {
+    if ($cfg.weather -is [string]) { $script:wCity = $cfg.weather } elseif ($cfg.weather.city) { $script:wCity = [string]$cfg.weather.city }
+  }
+  if ($script:wCity -and $cfg.align -ne 'left') { $win.FindName('Weather').Visibility = 'Visible' }
+  $script:wJob = $null
+  $script:wLast = [DateTime]::MinValue
   try { $langText.Text = [System.Globalization.CultureInfo]::CurrentUICulture.ThreeLetterISOLanguageName.ToUpper() } catch { $langText.Text = 'ENG' }
 
   function New-Glyph($g, $size, $brush) {
@@ -375,8 +420,31 @@ public static class PillNative {
   }
 
   # ---------- pinned apps ----------
+  function Get-ImportedPins {
+    $out = @()
+    try {
+      $dir = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
+      if (-not (Test-Path -LiteralPath $dir)) { return $out }
+      $wsh = New-Object -ComObject WScript.Shell
+      foreach ($f in (Get-ChildItem -LiteralPath $dir -Filter *.lnk | Sort-Object CreationTime)) {
+        try {
+          $l = $wsh.CreateShortcut($f.FullName)
+          if ($l.TargetPath -and (Test-Path -LiteralPath $l.TargetPath -PathType Leaf)) {
+            $out += [pscustomobject]@{ name = $f.BaseName; icon = [string][char]0xE737; run = $l.TargetPath; args = $l.Arguments }
+          }
+        } catch { }
+      }
+    } catch { }
+    return $out
+  }
+  $pinList = @($cfg.pinned)
+  if ($cfg.importPinned -ne $false) {
+    $imported = @(Get-ImportedPins)
+    Step "imported $($imported.Count) pinned apps from the Windows taskbar"
+    if ($imported.Count -gt 0) { $pinList = $imported }
+  }
   $script:pins = @()
-  foreach ($it in @($cfg.pinned)) {
+  foreach ($it in $pinList) {
     $exe = Resolve-Exe $it.run
     $key = ''
     if ($exe) { $key = [IO.Path]::GetFileNameWithoutExtension($exe).ToLower() }
@@ -614,11 +682,63 @@ public static class PillNative {
 
   # ---------- tray buttons ----------
   function Open-Link([string]$addr) { try { Start-Process $addr } catch { } }
+  $win.FindName('TaskViewBtn').Add_Click({ try { [PillNative]::SendWinTab() } catch { } })
   $win.FindName('LangBtn').Add_Click({ Open-Link 'ms-settings:regionlanguage' })
   $win.FindName('WifiBtn').Add_Click({ Open-Link 'ms-availablenetworks:' })
   $win.FindName('VolBtn').Add_Click({ Open-Link 'ms-settings:sound' })
   $win.FindName('ClockBtn').Add_Click({ Open-Link 'ms-settings:dateandtime' })
   $win.FindName('DesktopBtn').Add_Click({ try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch { } })
+
+  # ---------- weather (optional; set "weather": "Your City" in config.json) ----------
+  function Get-WeatherText([int]$code) {
+    switch ($code) {
+      0 { return 'Sunny' } 1 { return 'Mostly sunny' } 2 { return 'Partly cloudy' } 3 { return 'Cloudy' }
+      { $_ -in 45, 48 } { return 'Foggy' }
+      { $_ -ge 51 -and $_ -le 57 } { return 'Drizzle' }
+      { $_ -ge 61 -and $_ -le 67 } { return 'Rain' }
+      { $_ -ge 71 -and $_ -le 77 } { return 'Snow' }
+      { $_ -ge 80 -and $_ -le 82 } { return 'Showers' }
+      { $_ -ge 85 -and $_ -le 86 } { return 'Snow showers' }
+      { $_ -ge 95 } { return 'Thunderstorms' }
+      default { return 'Cloudy' }
+    }
+  }
+  function Update-Weather {
+    if (-not $script:wCity) { return }
+    if ($script:wJob) {
+      if ($script:wJob.State -ne 'Running') {
+        try {
+          $r = Receive-Job $script:wJob -ErrorAction Stop
+          if ($r) {
+            $parts = ([string]($r | Select-Object -Last 1)).Split('|')
+            $code = [int]$parts[1]
+            $script:win.FindName('WeatherTemp').Text = "$($parts[0])" + [string][char]0xB0 + 'C'
+            $script:win.FindName('WeatherDesc').Text = Get-WeatherText $code
+            $g = $script:win.FindName('WeatherGlyph')
+            if ($code -le 1) { $g.Text = [string][char]0xE706; $g.Foreground = Get-Brush '#F5A623' }
+            else { $g.Text = [string][char]0xE753; $g.Foreground = Get-Brush '#7FA3C7' }
+          }
+        } catch { Step "weather: $($_.Exception.Message)" }
+        try { Remove-Job $script:wJob -Force } catch { }
+        $script:wJob = $null
+        $script:wLast = Get-Date
+      }
+      return
+    }
+    if (((Get-Date) - $script:wLast).TotalMinutes -ge 30) {
+      $script:wLast = Get-Date
+      try {
+        $script:wJob = Start-Job -ArgumentList $script:wCity -ScriptBlock {
+          param($city)
+          $ErrorActionPreference = 'Stop'
+          $g = Invoke-RestMethod -Uri ('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + [Uri]::EscapeDataString($city)) -TimeoutSec 15
+          $p = $g.results[0]
+          $w = Invoke-RestMethod -Uri ("https://api.open-meteo.com/v1/forecast?latitude=$($p.latitude)&longitude=$($p.longitude)&current=temperature_2m,weather_code") -TimeoutSec 15
+          '{0}|{1}' -f [Math]::Round($w.current.temperature_2m), $w.current.weather_code
+        }
+      } catch { Step "weather job failed to start: $($_.Exception.Message)" }
+    }
+  }
 
   # ---------- docking ----------
   function Dock-Bar {
@@ -651,6 +771,7 @@ public static class PillNative {
   $win.Add_Closed({
     Step 'window closed'
     try { [PillNative]::RemoveAppBar($script:hwnd) } catch { }
+    try { if ($script:wJob) { Remove-Job $script:wJob -Force } } catch { }
   })
 
   $timer = New-Object Windows.Threading.DispatcherTimer
@@ -671,6 +792,7 @@ public static class PillNative {
       }
       if ($script:tick % 150 -eq 0) { $script:procCache = @{} }
       Update-Items
+      Update-Weather
     } catch { if (-not $script:tickErr) { $script:tickErr = $true; Step "ERROR in timer: $($_ | Out-String)" } }
   })
   $timer.Start()
@@ -695,27 +817,98 @@ catch {
   "align": "center",
   "theme": "auto",
   "coverTaskbar": true,
+  "importPinned": true,
+  "weather": "",
   "height": 48,
   "pinned": [
-    { "name": "File Explorer", "icon": "\uE838", "run": "explorer.exe" },
-    { "name": "Microsoft Edge", "icon": "\uE774", "run": "msedge.exe" },
-    { "name": "Notepad",        "icon": "\uE70F", "run": "notepad.exe" },
-    { "name": "Calculator",     "icon": "\uE8EF", "run": "calc.exe" },
-    { "name": "Settings",       "icon": "\uE713", "run": "ms-settings:" }
+    {
+      "name": "File Explorer",
+      "icon": "\ue838",
+      "run": "explorer.exe"
+    },
+    {
+      "name": "Microsoft Edge",
+      "icon": "\ue774",
+      "run": "msedge.exe"
+    },
+    {
+      "name": "Notepad",
+      "icon": "\ue70f",
+      "run": "notepad.exe"
+    },
+    {
+      "name": "Calculator",
+      "icon": "\ue8ef",
+      "run": "calc.exe"
+    },
+    {
+      "name": "Settings",
+      "icon": "\ue713",
+      "run": "ms-settings:"
+    }
   ],
   "menu": [
-    { "name": "File Explorer",  "icon": "\uE838", "run": "explorer.exe" },
-    { "name": "Edge",           "icon": "\uE774", "run": "msedge.exe" },
-    { "name": "Settings",       "icon": "\uE713", "run": "ms-settings:" },
-    { "name": "Notepad",        "icon": "\uE70F", "run": "notepad.exe" },
-    { "name": "Calculator",     "icon": "\uE8EF", "run": "calc.exe" },
-    { "name": "Paint",          "icon": "\uE70F", "run": "mspaint.exe" },
-    { "name": "Task Manager",   "icon": "\uE9D9", "run": "taskmgr.exe" },
-    { "name": "Control Panel",  "icon": "\uE90F", "run": "control.exe" },
-    { "name": "Command Prompt", "icon": "\uE756", "run": "cmd.exe" },
-    { "name": "PowerShell",     "icon": "\uE756", "run": "powershell.exe" },
-    { "name": "Snipping Tool",  "icon": "\uE70F", "run": "SnippingTool.exe" },
-    { "name": "Run...",         "icon": "\uE756", "run": "explorer.exe", "args": "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}" }
+    {
+      "name": "File Explorer",
+      "icon": "\ue838",
+      "run": "explorer.exe"
+    },
+    {
+      "name": "Edge",
+      "icon": "\ue774",
+      "run": "msedge.exe"
+    },
+    {
+      "name": "Settings",
+      "icon": "\ue713",
+      "run": "ms-settings:"
+    },
+    {
+      "name": "Notepad",
+      "icon": "\ue70f",
+      "run": "notepad.exe"
+    },
+    {
+      "name": "Calculator",
+      "icon": "\ue8ef",
+      "run": "calc.exe"
+    },
+    {
+      "name": "Paint",
+      "icon": "\ue70f",
+      "run": "mspaint.exe"
+    },
+    {
+      "name": "Task Manager",
+      "icon": "\ue9d9",
+      "run": "taskmgr.exe"
+    },
+    {
+      "name": "Control Panel",
+      "icon": "\ue90f",
+      "run": "control.exe"
+    },
+    {
+      "name": "Command Prompt",
+      "icon": "\ue756",
+      "run": "cmd.exe"
+    },
+    {
+      "name": "PowerShell",
+      "icon": "\ue756",
+      "run": "powershell.exe"
+    },
+    {
+      "name": "Snipping Tool",
+      "icon": "\ue70f",
+      "run": "SnippingTool.exe"
+    },
+    {
+      "name": "Run...",
+      "icon": "\ue756",
+      "run": "explorer.exe",
+      "args": "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"
+    }
   ]
 }
 ::CFG-END::
