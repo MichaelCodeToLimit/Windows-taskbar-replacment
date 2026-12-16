@@ -99,6 +99,7 @@ public static class PillNative {
   [StructLayout(LayoutKind.Sequential)] struct ACCENT_POLICY { public int AccentState; public int AccentFlags; public uint GradientColor; public int AnimationId; }
   [StructLayout(LayoutKind.Sequential)] struct WCAD { public int Attribute; public IntPtr Data; public int SizeOfData; }
   [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr h, ref WCAD d);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
@@ -157,6 +158,11 @@ public static class PillNative {
       Marshal.FreeHGlobal(p);
       return r != 0;
     } catch { return false; }
+  }
+  public static string Describe(IntPtr h) {
+    RECT r; GetWindowRect(h, out r);
+    bool top = (GetWindowLong(h, -20) & 0x8) != 0;
+    return string.Format("rect {0},{1} to {2},{3} visible={4} topmost={5}", r.left, r.top, r.right, r.bottom, IsWindowVisible(h), top);
   }
   public static void WinCombo(byte key) {
     keybd_event(0x5B, 0, 0, UIntPtr.Zero);
@@ -222,16 +228,16 @@ public static class PillNative {
   }
   if ($light) {
     $pal = @{ BarBg = '#F2EEF1F8'; Border = '#18000000'; Hover = '#12000000'; Press = '#0A000000'; Fg = '#1B1B1B'; Fg2 = '#5C5C5C';
-              Accent = '#005FB8'; Inactive = '#7A7A7A'; Logo = '#0078D4'; PopBg = '#F7F3F3F3'; PopBorder = '#22000000';
+              BarBgBlur = '#D8EEF1F8'; Accent = '#005FB8'; Inactive = '#7A7A7A'; Logo = '#0078D4'; PopBg = '#F7F3F3F3'; PopBorder = '#22000000';
               SearchBg = '#E6FFFFFF'; FooterBg = '#F0E6E9EF'; Tile = '#0F000000'; SBox = '#EBFFFFFF'; SBoxB = '#1A000000'; SBoxH = '#FFFFFFFF' }
   } else {
     $pal = @{ BarBg = '#F2202020'; Border = '#18FFFFFF'; Hover = '#1AFFFFFF'; Press = '#0DFFFFFF'; Fg = '#FFFFFF'; Fg2 = '#C8C8C8';
-              Accent = '#60CDFF'; Inactive = '#9B9B9B'; Logo = '#4CC2FF'; PopBg = '#F72C2C2C'; PopBorder = '#2AFFFFFF';
+              BarBgBlur = '#D8202020'; Accent = '#60CDFF'; Inactive = '#9B9B9B'; Logo = '#4CC2FF'; PopBg = '#F72C2C2C'; PopBorder = '#2AFFFFFF';
               SearchBg = '#1FFFFFFF'; FooterBg = '#F41C1C1C'; Tile = '#14FFFFFF'; SBox = '#E63A3A3A'; SBoxB = '#1FFFFFFF'; SBoxH = '#F04A4A4A' }
   }
   if ($cfg.accent) { $pal.Accent = [string]$cfg.accent; $pal.Logo = [string]$cfg.accent }
   $script:pal = $pal
-  $script:acrylic = if ($light) { [Convert]::ToUInt32('B4F8F1EE', 16) } else { [Convert]::ToUInt32('B4202020', 16) }
+  $script:acrylic = if ($light) { [Convert]::ToUInt32('55F8F1EE', 16) } else { [Convert]::ToUInt32('55202020', 16) }
   function Get-Brush([string]$c) { return $script:bc.ConvertFromString($c) }
   $script:fgBrush = Get-Brush $pal.Fg
   $script:fg2Brush = Get-Brush $pal.Fg2
@@ -347,7 +353,7 @@ public static class PillNative {
   </Border>
 </Window>
 '@
-  $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@ROOTBG@@', $(if ($script:blur) { 'Transparent' } else { $pal.BarBg })).Replace('@@ALLOWT@@', $(if ($script:blur) { 'False' } else { 'True' })).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo).Replace('@@SBOX@@', $pal.SBox).Replace('@@SBORDER@@', $pal.SBoxB).Replace('@@SBOXH@@', $pal.SBoxH)
+  $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@ROOTBG@@', $(if ($script:blur) { $pal.BarBgBlur } else { $pal.BarBg })).Replace('@@ALLOWT@@', $(if ($script:blur) { 'False' } else { 'True' })).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo).Replace('@@SBOX@@', $pal.SBox).Replace('@@SBORDER@@', $pal.SBoxB).Replace('@@SBOXH@@', $pal.SBoxH)
   [xml]$xaml = $xamlText
   $script:win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
   $win = $script:win
@@ -921,6 +927,7 @@ public static class PillNative {
       Dock-Bar
       $script:docked = $true
       Step "docked (screen $($script:screenSig), scale $($script:scale))"
+      Step ("window " + [PillNative]::Describe($script:hwnd))
     } catch { Step "ERROR in Loaded: $($_ | Out-String)" }
   })
   $win.Add_Closed({
@@ -940,6 +947,7 @@ public static class PillNative {
       $f = [PillNative]::GetForegroundWindow()
       if ($f -ne $script:hwnd -and $f -ne [IntPtr]::Zero) { $script:lastFg = $f }
       $script:tick++
+      if ($script:tick -eq 10) { Step ('window after 4s ' + [PillNative]::Describe($script:hwnd)) }
       if ($script:docked) {
         $cur = "$([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $script:scale)) x $([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $script:scale))"
         if ($cur -ne $script:screenSig) { Dock-Bar }
