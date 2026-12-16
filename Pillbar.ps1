@@ -1068,14 +1068,14 @@ public static class PillNative {
       $script:clockDate.Text = $now.ToString('d')
       $f = [PillNative]::GetForegroundWindow()
       if ($f -ne $script:hwnd -and $f -ne [IntPtr]::Zero) { $script:lastFg = $f }
-      # While the real Windows Search / Start is open it draws its own search field over the bar:
+      # While the real Windows Search is open it draws its own search field over the bar:
       # hide Pillbar's Search box so two boxes are never stacked.
       if ($script:native -and $f -ne $script:searchFg) {
         $script:searchFg = $f
         $hide = $false
         if ($f -ne [IntPtr]::Zero -and $f -ne $script:hwnd) {
           $fi = Get-ProcInfo ([PillNative]::PidOf($f))
-          if ($fi.Name -match '^(SearchHost|SearchApp|SearchUI|StartMenuExperienceHost)$') { $hide = $true }
+          if ($fi.Name -match '^(SearchHost|SearchApp|SearchUI)$') { $hide = $true }
         }
         $script:searchBox.Visibility = $(if ($hide) { 'Hidden' } else { 'Visible' })
       }
