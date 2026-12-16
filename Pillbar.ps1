@@ -247,7 +247,7 @@ public static class PillNative {
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
               <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
@@ -302,7 +302,7 @@ public static class PillNative {
         <Button x:Name="SearchBtn" Style="{StaticResource SearchBox}" Width="219" Height="36" Margin="3,0,3,0" ToolTip="Search">
           <Grid>
             <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="@@FG@@" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0"/>
-            <TextBlock Text="Search" FontSize="13.5" Foreground="@@FG@@" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="42,0,0,0"/>
+            <TextBlock Text="Search" FontSize="13" Foreground="@@FG@@" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="42,0,0,0"/>
           </Grid>
         </Button>
         <Button x:Name="TaskViewBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Task View">
@@ -315,18 +315,18 @@ public static class PillNative {
           <TextBlock Text="&#xE70E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="@@FG@@"/>
         </Button>
         <Button x:Name="LangBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="Input language">
-          <TextBlock x:Name="LangText" FontSize="12" Foreground="@@FG@@"/>
+          <TextBlock x:Name="LangText" FontSize="12" Foreground="@@FG@@" TextAlignment="Center" LineHeight="15" LineStackingStrategy="BlockLineHeight"/>
         </Button>
-        <Button x:Name="WifiBtn" Style="{StaticResource Chip}" Height="40" Width="34" Padding="0" ToolTip="Network">
-          <TextBlock x:Name="WifiGlyph" Text="&#xE701;" FontSize="15" Foreground="@@FG@@"/>
-        </Button>
-        <Button x:Name="VolBtn" Style="{StaticResource Chip}" Height="40" Width="34" Padding="0" ToolTip="Sound">
-          <TextBlock x:Name="VolGlyph" Text="&#xE767;" FontSize="15" Foreground="@@FG@@"/>
+        <Button x:Name="QuickBtn" Style="{StaticResource Chip}" Height="40" Padding="10,0" ToolTip="Network, Sound">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock x:Name="WifiGlyph" Text="&#xE701;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="@@FG@@" VerticalAlignment="Center"/>
+            <TextBlock x:Name="VolGlyph" Text="&#xE767;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="@@FG@@" VerticalAlignment="Center" Margin="12,0,0,0"/>
+          </StackPanel>
         </Button>
         <Button x:Name="ClockBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="Date and time">
           <StackPanel>
-            <TextBlock x:Name="ClockTime" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right"/>
-            <TextBlock x:Name="ClockDate" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right"/>
+            <TextBlock x:Name="ClockTime" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right" LineHeight="15" LineStackingStrategy="BlockLineHeight"/>
+            <TextBlock x:Name="ClockDate" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right" LineHeight="15" LineStackingStrategy="BlockLineHeight"/>
           </StackPanel>
         </Button>
         <Button x:Name="DesktopBtn" Style="{StaticResource Chip}" Width="8" Height="48" Padding="0" Margin="2,0,0,0" ToolTip="Show desktop"/>
@@ -363,7 +363,11 @@ public static class PillNative {
   if ($script:wCity -and $cfg.align -ne 'left') { $win.FindName('Weather').Visibility = 'Visible' }
   $script:wJob = $null
   $script:wLast = [DateTime]::MinValue
-  try { $langText.Text = [System.Globalization.CultureInfo]::CurrentUICulture.ThreeLetterISOLanguageName.ToUpper() } catch { $langText.Text = 'ENG' }
+  try {
+    $ci = [System.Globalization.CultureInfo]::InstalledUICulture
+    $reg = if ($ci.Name -match '-([A-Za-z]{2})$') { $Matches[1].ToUpper() } else { '' }
+    $langText.Text = $ci.ThreeLetterISOLanguageName.ToUpper() + $(if ($reg) { "`n" + $reg } else { '' })
+  } catch { $langText.Text = 'ENG' + "`n" + 'US' }
 
   function New-Glyph($g, $size, $brush) {
     $t = New-Object Windows.Controls.TextBlock
@@ -799,8 +803,7 @@ public static class PillNative {
   function Open-Link([string]$addr) { try { Start-Process $addr } catch { } }
   $win.FindName('TaskViewBtn').Add_Click({ try { [PillNative]::WinCombo(0x09) } catch { } })
   $win.FindName('LangBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x20) } else { Open-Link 'ms-settings:regionlanguage' } })
-  $win.FindName('WifiBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-availablenetworks:' } })
-  $win.FindName('VolBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-settings:sound' } })
+  $win.FindName('QuickBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-availablenetworks:' } })
   $win.FindName('ClockBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x4E) } else { Open-Link 'ms-settings:dateandtime' } })
   $win.FindName('DesktopBtn').Add_Click({ try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch { } })
   $wp = $win.FindName('Weather')
