@@ -6,6 +6,7 @@ rem   Pillbar.bat            start the taskbar
 rem   Pillbar.bat /startup   start it and also start it at every login
 rem   Pillbar.bat /config    open config.json in Notepad
 rem   Pillbar.bat /debug     start it in a visible window that shows errors
+rem   Pillbar.bat /restore   show the normal Windows taskbar again
 setlocal
 set "PB=%~f0"
 set "PILLBAR_DIR=%LOCALAPPDATA%\Pillbar"
@@ -15,6 +16,12 @@ if errorlevel 1 (
   echo Pillbar could not unpack itself. PowerShell may be blocked on this PC.
   pause
   exit /b 1
+)
+if /i "%~1"=="/restore" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%PILLBAR_DIR%\\Pillbar.ps1" -RestoreTaskbar
+  echo The Windows taskbar has been shown again.
+  timeout /t 2 /nobreak >nul
+  exit /b
 )
 if /i "%~1"=="/config" (
   start "" notepad.exe "%PILLBAR_DIR%\config.json"
@@ -46,11 +53,11 @@ if exist "%PILLBAR_DIR%\pillbar-error.log" (
 exit /b
 ::PS1-BEGIN::
 # Pillbar - a Windows 11 style replacement taskbar for locked-down PCs. No admin needed.
-param([switch]$ShowErrors)
+param([switch]$ShowErrors, [switch]$RestoreTaskbar, [int]$WaitPid = 0)
 $ErrorActionPreference = 'Stop'
 $script:root = $PSScriptRoot
 $errLog = Join-Path $script:root 'pillbar-error.log'
-$script:tracePath = Join-Path $script:root 'pillbar-trace.log'
+$script:tracePath = Join-Path $script:root $(if ($RestoreTaskbar) { 'pillbar-restore.log' } else { 'pillbar-trace.log' })
 $script:showErrors = [bool]$ShowErrors
 if (Test-Path $script:tracePath) { Remove-Item $script:tracePath -Force -ErrorAction SilentlyContinue }
 function Step($m) {
@@ -99,6 +106,8 @@ public static class PillNative {
   [StructLayout(LayoutKind.Sequential)] struct ACCENT_POLICY { public int AccentState; public int AccentFlags; public uint GradientColor; public int AnimationId; }
   [StructLayout(LayoutKind.Sequential)] struct WCAD { public int Attribute; public IntPtr Data; public int SizeOfData; }
   [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr h, ref WCAD d);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -159,6 +168,22 @@ public static class PillNative {
       return r != 0;
     } catch { return false; }
   }
+  public static void ShowTaskbar(bool show) {
+    int cmd = show ? 5 : 0;
+    IntPtr h = FindWindow("Shell_TrayWnd", null);
+    if (h != IntPtr.Zero) ShowWindow(h, cmd);
+    IntPtr prev = IntPtr.Zero;
+    while (true) {
+      IntPtr sec = FindWindowEx(IntPtr.Zero, prev, "Shell_SecondaryTrayWnd", null);
+      if (sec == IntPtr.Zero) break;
+      ShowWindow(sec, cmd);
+      prev = sec;
+    }
+  }
+  public static void HideTaskbarIfVisible() {
+    IntPtr h = FindWindow("Shell_TrayWnd", null);
+    if (h != IntPtr.Zero && IsWindowVisible(h)) ShowTaskbar(false);
+  }
   public static string Describe(IntPtr h) {
     RECT r; GetWindowRect(h, out r);
     bool top = (GetWindowLong(h, -20) & 0x8) != 0;
@@ -205,6 +230,12 @@ public static class PillNative {
 '@
   }
   Step 'native code compiled'
+  if ($RestoreTaskbar) {
+    if ($WaitPid -gt 0) { try { Wait-Process -Id $WaitPid -ErrorAction Stop } catch { } }
+    [PillNative]::ShowTaskbar($true)
+    Step 'taskbar restored'
+    return
+  }
   [void][PillNative]::SetProcessDPIAware()
 
   # ---------- config ----------
@@ -214,6 +245,7 @@ public static class PillNative {
   $script:cover = if ($cfg.PSObject.Properties.Name -contains 'coverTaskbar') { [bool]$cfg.coverTaskbar } else { $true }
   $script:bc = New-Object Windows.Media.BrushConverter
   $script:native = if ($cfg.PSObject.Properties.Name -contains 'useWindowsMenus') { [bool]$cfg.useWindowsMenus } else { $true }
+  $script:hideTaskbar = if ($cfg.PSObject.Properties.Name -contains 'hideWindowsTaskbar') { [bool]$cfg.hideWindowsTaskbar } else { $true }
   $script:blur = if ($cfg.PSObject.Properties.Name -contains 'blur') { [bool]$cfg.blur } else { $true }
 
   # ---------- theme (follows Windows light/dark) ----------
@@ -926,6 +958,13 @@ public static class PillNative {
       }
       Dock-Bar
       $script:docked = $true
+      if ($script:hideTaskbar) {
+        [PillNative]::ShowTaskbar($false)
+        try {
+          Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $PSCommandPath + '"'), '-RestoreTaskbar', '-WaitPid', "$PID")
+          Step 'real taskbar hidden; restore watchdog started'
+        } catch { Step "watchdog failed: $($_.Exception.Message)" }
+      }
       Step "docked (screen $($script:screenSig), scale $($script:scale))"
       Step ("window " + [PillNative]::Describe($script:hwnd))
     } catch { Step "ERROR in Loaded: $($_ | Out-String)" }
@@ -933,6 +972,7 @@ public static class PillNative {
   $win.Add_Closed({
     Step 'window closed'
     try { [PillNative]::RemoveAppBar($script:hwnd) } catch { }
+    try { if ($script:hideTaskbar) { [PillNative]::ShowTaskbar($true) } } catch { }
     try { if ($script:wJob) { Remove-Job $script:wJob -Force } } catch { }
   })
 
@@ -951,7 +991,10 @@ public static class PillNative {
       if ($script:docked) {
         $cur = "$([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $script:scale)) x $([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $script:scale))"
         if ($cur -ne $script:screenSig) { Dock-Bar }
-        if ($script:tick % 6 -eq 0) { [PillNative]::KeepTop($script:hwnd) }
+        if ($script:tick % 6 -eq 0) {
+          if ($script:hideTaskbar) { [PillNative]::HideTaskbarIfVisible() }
+          [PillNative]::KeepTop($script:hwnd)
+        }
       }
       if ($script:tick % 150 -eq 0) { $script:procCache = @{} }
       Update-Items
@@ -980,6 +1023,7 @@ catch {
   "align": "center",
   "theme": "auto",
   "coverTaskbar": true,
+  "hideWindowsTaskbar": true,
   "blur": true,
   "importPinned": true,
   "weather": "",

@@ -40,6 +40,7 @@ head = r'''' Pillbar - standalone launcher for locked-down Windows PCs. No admin
 '   Pillbar.vbs /startup   start it and also start it at every login
 '   Pillbar.vbs /config    open config.json in Notepad
 '   Pillbar.vbs /debug     start it in a visible window that shows errors
+'   Pillbar.vbs /restore   show the normal Windows taskbar again
 Option Explicit
 Dim sh, fso, dir, buf, mode, q, logp, lnk, t, ts
 Set sh = CreateObject("WScript.Shell")
@@ -72,6 +73,11 @@ tail = r'''
 ' tiny hidden launcher used by the login shortcut
 P "CreateObject(" & q & "WScript.Shell" & q & ").Run " & q & "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File " & q & q & dir & "\Pillbar.ps1" & q & q & q & ", 0, False"
 Save dir & "\Run.vbs", True
+
+If mode = "/restore" Then
+  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & q & dir & "\\Pillbar.ps1" & q & " -RestoreTaskbar", 0, True
+  WScript.Quit
+End If
 
 If mode = "/config" Then
   sh.Run "notepad.exe " & q & dir & "\config.json" & q, 1, False
@@ -116,6 +122,7 @@ rem   Pillbar.bat            start the taskbar
 rem   Pillbar.bat /startup   start it and also start it at every login
 rem   Pillbar.bat /config    open config.json in Notepad
 rem   Pillbar.bat /debug     start it in a visible window that shows errors
+rem   Pillbar.bat /restore   show the normal Windows taskbar again
 setlocal
 set "PB=%~f0"
 set "PILLBAR_DIR=%LOCALAPPDATA%\Pillbar"
@@ -125,6 +132,12 @@ if errorlevel 1 (
   echo Pillbar could not unpack itself. PowerShell may be blocked on this PC.
   pause
   exit /b 1
+)
+if /i "%~1"=="/restore" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%PILLBAR_DIR%\\Pillbar.ps1" -RestoreTaskbar
+  echo The Windows taskbar has been shown again.
+  timeout /t 2 /nobreak >nul
+  exit /b
 )
 if /i "%~1"=="/config" (
   start "" notepad.exe "%PILLBAR_DIR%\config.json"

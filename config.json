@@ -3,6 +3,7 @@
   "align": "center",
   "theme": "auto",
   "coverTaskbar": true,
+  "hideWindowsTaskbar": true,
   "blur": true,
   "importPinned": true,
   "weather": "",
