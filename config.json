@@ -98,5 +98,6 @@
     }
   ],
   "acrylic": false,
-  "mirror": "auto"
+  "mirror": "auto",
+  "language": "auto"
 }

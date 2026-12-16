@@ -267,6 +267,79 @@ public static class PillNative {
   # ---------- config ----------
   $script:cfg = Get-Content -Raw -Encoding UTF8 (Join-Path $script:root 'config.json') | ConvertFrom-Json
   Step 'config loaded'
+  # ---------- language (English / Hebrew) ----------
+  # config.json "language": "auto" (follow Windows), "en" or "he"
+  $script:langNames = @()
+  try { $script:langNames += @((Get-ItemProperty 'HKCU:\Control Panel\Desktop' -ErrorAction Stop).PreferredUILanguages | Select-Object -First 1) } catch { }
+  try { $script:langNames += @((Get-ItemProperty 'HKCU:\Control Panel\Desktop\MuiCached' -ErrorAction Stop).MachinePreferredUILanguages | Select-Object -First 1) } catch { }
+  try { $script:langNames += @(Get-ChildItem 'HKCU:\Control Panel\International\User Profile' -ErrorAction Stop | Where-Object { $_.PSChildName -match '^[a-z]{2,3}(-|$)' } | Select-Object -First 1 | ForEach-Object { $_.PSChildName }) } catch { }
+  try { $script:langNames += [Globalization.CultureInfo]::CurrentUICulture.Name } catch { }
+  try { $script:langNames += [Globalization.CultureInfo]::CurrentCulture.Name } catch { }
+  $script:langNames = @($script:langNames | Where-Object { $_ })
+  $script:rtl = $false
+  foreach ($ln in $script:langNames) {
+    try { if ([Globalization.CultureInfo]::GetCultureInfo([string]$ln).TextInfo.IsRightToLeft) { $script:rtl = $true; break } } catch { }
+  }
+  if ($script:cfg.PSObject.Properties.Name -contains 'mirror') {
+    if ($script:cfg.mirror -eq $true) { $script:rtl = $true } elseif ($script:cfg.mirror -eq $false) { $script:rtl = $false }
+  }
+  $script:he = $script:rtl
+  if ($script:cfg.PSObject.Properties.Name -contains 'language') {
+    if ($script:cfg.language -eq 'he') { $script:he = $true } elseif ($script:cfg.language -eq 'en') { $script:he = $false }
+    elseif ($script:cfg.language -eq 'auto') { $script:he = [bool]($script:langNames | Where-Object { $_ -match '^he' }) }
+  } else { $script:he = [bool]($script:langNames | Where-Object { $_ -match '^he' }) }
+  Step ("display languages: " + ($script:langNames -join ', ') + " -> right-to-left: $($script:rtl), Hebrew text: $($script:he)")
+  $script:strings = @{
+    'start' = @('Start', [regex]::Unescape('\u05D4\u05EA\u05D7\u05DC'))
+    'search' = @('Search', [regex]::Unescape('\u05D7\u05D9\u05E4\u05D5\u05E9'))
+    'taskview' = @('Task View', [regex]::Unescape('\u05EA\u05E6\u05D5\u05D2\u05EA \u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
+    'hidden' = @('Show hidden icons', [regex]::Unescape('\u05D4\u05E6\u05D2 \u05E1\u05DE\u05DC\u05D9\u05DD \u05DE\u05D5\u05E1\u05EA\u05E8\u05D9\u05DD'))
+    'inputlang' = @('Input language', [regex]::Unescape('\u05E9\u05E4\u05EA \u05E7\u05DC\u05D8'))
+    'netsound' = @('Network, Sound', [regex]::Unescape('\u05E8\u05E9\u05EA, \u05E9\u05DE\u05E2'))
+    'datetime' = @('Date and time', [regex]::Unescape('\u05EA\u05D0\u05E8\u05D9\u05DA \u05D5\u05E9\u05E2\u05D4'))
+    'showdesk' = @('Show desktop', [regex]::Unescape('\u05D4\u05E6\u05D2 \u05E9\u05D5\u05DC\u05D7\u05DF \u05E2\u05D1\u05D5\u05D3\u05D4'))
+    'newwin' = @('Open new window', [regex]::Unescape('\u05E4\u05EA\u05D7 \u05D7\u05DC\u05D5\u05DF \u05D7\u05D3\u05E9'))
+    'unpin' = @('Unpin from taskbar', [regex]::Unescape('\u05D1\u05D8\u05DC \u05D4\u05E6\u05DE\u05D3\u05D4 \u05DE\u05E9\u05D5\u05E8\u05EA \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
+    'pin' = @('Pin to taskbar', [regex]::Unescape('\u05D4\u05E6\u05DE\u05D3 \u05DC\u05E9\u05D5\u05E8\u05EA \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
+    'closeall' = @('Close all windows', [regex]::Unescape('\u05E1\u05D2\u05D5\u05E8 \u05D0\u05EA \u05DB\u05DC \u05D4\u05D7\u05DC\u05D5\u05E0\u05D5\u05EA'))
+    'close' = @('Close window', [regex]::Unescape('\u05E1\u05D2\u05D5\u05E8 \u05D7\u05DC\u05D5\u05DF'))
+    'taskmgr' = @('Task Manager', [regex]::Unescape('\u05DE\u05E0\u05D4\u05DC \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
+    'tbsettings' = @('Taskbar settings', [regex]::Unescape('\u05D4\u05D2\u05D3\u05E8\u05D5\u05EA \u05E9\u05D5\u05E8\u05EA \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
+    'desktop' = @('Show the desktop', [regex]::Unescape('\u05D4\u05E6\u05D2 \u05D0\u05EA \u05E9\u05D5\u05DC\u05D7\u05DF \u05D4\u05E2\u05D1\u05D5\u05D3\u05D4'))
+    'quit' = @('Quit Pillbar', [regex]::Unescape('\u05D9\u05E6\u05D9\u05D0\u05D4 \u05DE-Pillbar'))
+    'lock' = @('Lock', [regex]::Unescape('\u05E0\u05E2\u05D9\u05DC\u05D4'))
+    'pinned' = @('Pinned', [regex]::Unescape('\u05DE\u05D5\u05E6\u05DE\u05D3\u05D9\u05DD'))
+    'runhint' = @('Type to open an app, folder or link, or search the web', [regex]::Unescape('\u05D4\u05E7\u05DC\u05D3 \u05DB\u05D3\u05D9 \u05DC\u05E4\u05EA\u05D5\u05D7 \u05D0\u05E4\u05DC\u05D9\u05E7\u05E6\u05D9\u05D4, \u05EA\u05D9\u05E7\u05D9\u05D9\u05D4 \u05D0\u05D5 \u05E7\u05D9\u05E9\u05D5\u05E8, \u05D0\u05D5 \u05D7\u05E4\u05E9 \u05D1\u05D0\u05D9\u05E0\u05D8\u05E8\u05E0\u05D8'))
+    'w0' = @('Sunny', [regex]::Unescape('\u05E9\u05DE\u05E9\u05D9'))
+    'w1' = @('Mostly sunny', [regex]::Unescape('\u05E9\u05DE\u05E9\u05D9 \u05D1\u05E8\u05D5\u05D1\u05D5'))
+    'w2' = @('Partly cloudy', [regex]::Unescape('\u05DE\u05E2\u05D5\u05E0\u05DF \u05D7\u05DC\u05E7\u05D9\u05EA'))
+    'w3' = @('Cloudy', [regex]::Unescape('\u05DE\u05E2\u05D5\u05E0\u05DF'))
+    'w45' = @('Foggy', [regex]::Unescape('\u05E2\u05E8\u05E4\u05D9\u05DC\u05D9'))
+    'w51' = @('Drizzle', [regex]::Unescape('\u05D8\u05E4\u05D8\u05D5\u05E3'))
+    'w61' = @('Rain', [regex]::Unescape('\u05D2\u05E9\u05DD'))
+    'w71' = @('Snow', [regex]::Unescape('\u05E9\u05DC\u05D2'))
+    'w80' = @('Showers', [regex]::Unescape('\u05DE\u05DE\u05D8\u05E8\u05D9\u05DD'))
+    'w85' = @('Snow showers', [regex]::Unescape('\u05DE\u05DE\u05D8\u05E8\u05D9 \u05E9\u05DC\u05D2'))
+    'w95' = @('Thunderstorms', [regex]::Unescape('\u05E1\u05D5\u05E4\u05D5\u05EA \u05E8\u05E2\u05DE\u05D9\u05DD'))
+  }
+  $script:nameHe = @{
+    'File Explorer' = [regex]::Unescape('\u05E1\u05D9\u05D9\u05E8 \u05D4\u05E7\u05D1\u05E6\u05D9\u05DD')
+    'Microsoft Edge' = [regex]::Unescape('Microsoft Edge')
+    'Edge' = [regex]::Unescape('Edge')
+    'Settings' = [regex]::Unescape('\u05D4\u05D2\u05D3\u05E8\u05D5\u05EA')
+    'Notepad' = [regex]::Unescape('\u05E4\u05E0\u05E7\u05E1 \u05E8\u05E9\u05D9\u05DE\u05D5\u05EA')
+    'Calculator' = [regex]::Unescape('\u05DE\u05D7\u05E9\u05D1\u05D5\u05DF')
+    'Paint' = [regex]::Unescape('Paint')
+    'Task Manager' = [regex]::Unescape('\u05DE\u05E0\u05D4\u05DC \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA')
+    'Control Panel' = [regex]::Unescape('\u05DC\u05D5\u05D7 \u05D4\u05D1\u05E7\u05E8\u05D4')
+    'Command Prompt' = [regex]::Unescape('\u05E9\u05D5\u05E8\u05EA \u05D4\u05E4\u05E7\u05D5\u05D3\u05D4')
+    'PowerShell' = [regex]::Unescape('PowerShell')
+    'Snipping Tool' = [regex]::Unescape('\u05DB\u05DC\u05D9 \u05D4\u05D7\u05D9\u05EA\u05D5\u05DA')
+    'Run...' = [regex]::Unescape('\u05D4\u05E4\u05E2\u05DC\u05D4...')
+  }
+  function L([string]$k) { $e = $script:strings[$k]; if ($null -eq $e) { return $k }; if ($script:he) { return $e[1] } else { return $e[0] } }
+  function Tn([string]$n) { if ($script:he -and $script:nameHe.ContainsKey($n)) { return $script:nameHe[$n] } else { return $n } }
+
   $script:barH = if ($cfg.height) { [double]$cfg.height } else { 48 }
   $script:cover = if ($cfg.PSObject.Properties.Name -contains 'coverTaskbar') { [bool]$cfg.coverTaskbar } else { $true }
   $script:bc = New-Object Windows.Media.BrushConverter
@@ -367,7 +440,7 @@ public static class PillNative {
         </StackPanel>
       </StackPanel>
       <StackPanel x:Name="Center" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-        <Button x:Name="StartBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Start">
+        <Button x:Name="StartBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="@@T_start@@">
           <UniformGrid Rows="2" Columns="2" Width="17" Height="17">
             <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
             <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
@@ -375,43 +448,44 @@ public static class PillNative {
             <Rectangle Fill="@@LOGO@@" Margin="0.8" RadiusX="1" RadiusY="1"/>
           </UniformGrid>
         </Button>
-        <Button x:Name="SearchBtn" Style="{StaticResource SearchBox}" Width="219" Height="36" Margin="3,0,3,0" ToolTip="Search">
+        <Button x:Name="SearchBtn" Style="{StaticResource SearchBox}" Width="219" Height="36" Margin="3,0,3,0" ToolTip="@@T_search@@">
           <Grid>
             <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="@@FG@@" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0"/>
-            <TextBlock Text="Search" FontSize="13" Foreground="@@FG@@" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="42,0,0,0"/>
+            <TextBlock Text="@@T_search@@" FontSize="13" Foreground="@@FG@@" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="42,0,0,0"/>
           </Grid>
         </Button>
-        <Button x:Name="TaskViewBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="Task View">
+        <Button x:Name="TaskViewBtn" Style="{StaticResource Chip}" Width="44" Height="40" Padding="0" ToolTip="@@T_taskview@@">
           <TextBlock Text="&#xE7C4;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" Foreground="@@FG@@"/>
         </Button>
         <StackPanel x:Name="Items" Orientation="Horizontal"/>
       </StackPanel>
       <StackPanel x:Name="Tray" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-        <Button x:Name="ChevBtn" Style="{StaticResource Chip}" Width="30" Height="40" Padding="0" ToolTip="Show hidden icons">
+        <Button x:Name="ChevBtn" Style="{StaticResource Chip}" Width="30" Height="40" Padding="0" ToolTip="@@T_hidden@@">
           <TextBlock Text="&#xE70E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="@@FG@@"/>
         </Button>
-        <Button x:Name="LangBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="Input language">
+        <Button x:Name="LangBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="@@T_inputlang@@">
           <TextBlock x:Name="LangText" FontSize="12" Foreground="@@FG@@" TextAlignment="Center" LineHeight="15" LineStackingStrategy="BlockLineHeight"/>
         </Button>
-        <Button x:Name="QuickBtn" Style="{StaticResource Chip}" Height="40" Padding="10,0" ToolTip="Network, Sound">
+        <Button x:Name="QuickBtn" Style="{StaticResource Chip}" Height="40" Padding="10,0" ToolTip="@@T_netsound@@">
           <StackPanel Orientation="Horizontal">
             <TextBlock x:Name="WifiGlyph" Text="&#xE701;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="@@FG@@" VerticalAlignment="Center"/>
             <TextBlock x:Name="VolGlyph" Text="&#xE767;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="@@FG@@" VerticalAlignment="Center" Margin="12,0,0,0"/>
           </StackPanel>
         </Button>
-        <Button x:Name="ClockBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="Date and time">
+        <Button x:Name="ClockBtn" Style="{StaticResource Chip}" Height="40" Padding="9,0" ToolTip="@@T_datetime@@">
           <StackPanel>
             <TextBlock x:Name="ClockTime" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right" LineHeight="15" LineStackingStrategy="BlockLineHeight"/>
             <TextBlock x:Name="ClockDate" FontSize="12" Foreground="@@FG@@" HorizontalAlignment="Right" LineHeight="15" LineStackingStrategy="BlockLineHeight"/>
           </StackPanel>
         </Button>
-        <Button x:Name="DesktopBtn" Style="{StaticResource Chip}" Width="8" Height="48" Padding="0" Margin="2,0,0,0" ToolTip="Show desktop"/>
+        <Button x:Name="DesktopBtn" Style="{StaticResource Chip}" Width="8" Height="48" Padding="0" Margin="2,0,0,0" ToolTip="@@T_showdesk@@"/>
       </StackPanel>
     </Grid>
   </Border>
 </Window>
 '@
   $xamlText = $xamlText.Replace('@@FG@@', $pal.Fg).Replace('@@HOVER@@', $pal.Hover).Replace('@@PRESS@@', $pal.Press).Replace('@@BARBG@@', $pal.BarBg).Replace('@@ROOTBG@@', $(if ($script:blur) { $pal.BarBgBlur } else { $pal.BarBg })).Replace('@@ALLOWT@@', $(if ($script:blur) { 'False' } else { 'True' })).Replace('@@BORDER@@', $pal.Border).Replace('@@LOGO@@', $pal.Logo).Replace('@@SBOX@@', $pal.SBox).Replace('@@SBORDER@@', $pal.SBoxB).Replace('@@SBOXH@@', $pal.SBoxH)
+  foreach ($k in @($script:strings.Keys)) { $xamlText = $xamlText.Replace("@@T_$k@@", [Security.SecurityElement]::Escape((L $k))) }
   [xml]$xaml = $xamlText
   $script:win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
   $win = $script:win
@@ -658,6 +732,7 @@ public static class PillNative {
     $sh = New-Object Windows.Media.Effects.DropShadowEffect
     $sh.BlurRadius = 20; $sh.ShadowDepth = 4; $sh.Opacity = 0.3
     $b.Effect = $sh
+    if ($script:he) { $b.FlowDirection = 'RightToLeft' }
     $col = New-Object Windows.Controls.StackPanel
     foreach ($en in $entries) {
       if ($en.Cmd -eq '-') {
@@ -683,12 +758,12 @@ public static class PillNative {
   function Show-AppMenu($btn) {
     $t = $btn.Tag
     $entries = @()
-    if (($t.Pinned -and $t.Item) -or $t.Path) { $entries += [pscustomobject]@{ Text = 'Open new window'; Cmd = 'new'; Arg = $t } }
-    if ($t.Pinned) { $entries += [pscustomobject]@{ Text = 'Unpin from taskbar'; Cmd = 'unpin'; Arg = $t } }
-    elseif ($t.Path) { $entries += [pscustomobject]@{ Text = 'Pin to taskbar'; Cmd = 'pin'; Arg = $t } }
+    if (($t.Pinned -and $t.Item) -or $t.Path) { $entries += [pscustomobject]@{ Text = (L 'newwin'); Cmd = 'new'; Arg = $t } }
+    if ($t.Pinned) { $entries += [pscustomobject]@{ Text = (L 'unpin'); Cmd = 'unpin'; Arg = $t } }
+    elseif ($t.Path) { $entries += [pscustomobject]@{ Text = (L 'pin'); Cmd = 'pin'; Arg = $t } }
     $n = @($t.Handles).Count
     if ($n -gt 0) {
-      $label = if ($n -gt 1) { 'Close all windows' } else { 'Close window' }
+      $label = if ($n -gt 1) { L 'closeall' } else { L 'close' }
       $entries += [pscustomobject]@{ Text = $label; Cmd = 'close'; Arg = @($t.Handles) }
     }
     if ($entries.Count -gt 0) { Show-ContextMenu $btn $entries $null }
@@ -728,7 +803,7 @@ public static class PillNative {
         foreach ($m in $mine) { if ($m.Handle -eq $script:lastFg -and -not $m.Minimized) { $state = 'active' } }
       }
       $tag = [pscustomobject]@{ Item = $pin.Item; Handles = @($mine | ForEach-Object { $_.Handle }); Path = $pin.Exe; Pinned = $true }
-      $btn = New-IconButton $pin.Icon $pin.Item.icon $pin.Item.name $state $tag
+      $btn = New-IconButton $pin.Icon $pin.Item.icon (Tn $pin.Item.name) $state $tag
       Add-ItemEvents $btn
       [void]$script:items.Children.Add($btn)
     }
@@ -762,6 +837,7 @@ public static class PillNative {
   $shadow = New-Object Windows.Media.Effects.DropShadowEffect
   $shadow.BlurRadius = 28; $shadow.ShadowDepth = 6; $shadow.Opacity = 0.35
   $outer.Effect = $shadow
+  if ($script:he) { $outer.FlowDirection = 'RightToLeft' }
   $stack = New-Object Windows.Controls.StackPanel
   $outer.Child = $stack
 
@@ -784,7 +860,7 @@ public static class PillNative {
   $runBox.Foreground = $script:fgBrush; $runBox.CaretBrush = $script:fgBrush; $runBox.FontSize = 13.5
   $runBox.VerticalContentAlignment = 'Center'; $runBox.Margin = New-Object Windows.Thickness(42, 0, 14, 0)
   $script:runHint = New-Object Windows.Controls.TextBlock
-  $runHint.Text = 'Type to open an app, folder or link, or search the web'
+  $runHint.Text = (L 'runhint')
   $runHint.Foreground = $script:fg2Brush; $runHint.FontSize = 13.5; $runHint.IsHitTestVisible = $false
   $runHint.VerticalAlignment = 'Center'; $runHint.Margin = New-Object Windows.Thickness(43, 0, 14, 0)
   [void]$sg.Children.Add($sIcon); [void]$sg.Children.Add($runHint); [void]$sg.Children.Add($runBox)
@@ -801,7 +877,7 @@ public static class PillNative {
   })
 
   $pinnedLbl = New-Object Windows.Controls.TextBlock
-  $pinnedLbl.Text = 'Pinned'; $pinnedLbl.FontSize = 14; $pinnedLbl.FontWeight = 'SemiBold'
+  $pinnedLbl.Text = (L 'pinned'); $pinnedLbl.FontSize = 14; $pinnedLbl.FontWeight = 'SemiBold'
   $pinnedLbl.Foreground = $script:fgBrush; $pinnedLbl.Margin = New-Object Windows.Thickness(4, 24, 0, 12)
   [void]$topStack.Children.Add($pinnedLbl)
 
@@ -823,7 +899,7 @@ public static class PillNative {
       [void]$col.Children.Add($gl)
     }
     $n = New-Object Windows.Controls.TextBlock
-    $n.Text = $it.name; $n.Foreground = $script:fgBrush; $n.FontSize = 12; $n.TextAlignment = 'Center'
+    $n.Text = (Tn $it.name); $n.Foreground = $script:fgBrush; $n.FontSize = 12; $n.TextAlignment = 'Center'
     $n.TextTrimming = 'CharacterEllipsis'; $n.MaxWidth = 76; $n.Margin = New-Object Windows.Thickness(0, 8, 0, 0)
     [void]$col.Children.Add($n)
     $btn.Content = $col
@@ -848,11 +924,11 @@ public static class PillNative {
   $acts = New-Object Windows.Controls.StackPanel; $acts.Orientation = 'Horizontal'; $acts.HorizontalAlignment = 'Right'
   $lock = New-Object Windows.Controls.Button
   $lock.Style = $script:chip; $lock.Width = 38; $lock.Height = 34; $lock.Padding = New-Object Windows.Thickness(0)
-  $lock.Content = New-Glyph ([string][char]0xE72E) 15 $script:fgBrush; $lock.ToolTip = 'Lock'
+  $lock.Content = New-Glyph ([string][char]0xE72E) 15 $script:fgBrush; $lock.ToolTip = (L 'lock')
   $lock.Add_Click({ $script:popup.IsOpen = $false; Start-Process rundll32.exe -ArgumentList 'user32.dll,LockWorkStation' })
   $quit = New-Object Windows.Controls.Button
   $quit.Style = $script:chip; $quit.Width = 38; $quit.Height = 34; $quit.Padding = New-Object Windows.Thickness(0)
-  $quit.Content = New-Glyph ([string][char]0xE7E8) 15 $script:fgBrush; $quit.ToolTip = 'Quit Pillbar'
+  $quit.Content = New-Glyph ([string][char]0xE7E8) 15 $script:fgBrush; $quit.ToolTip = (L 'quit')
   $quit.Add_Click({ $script:popup.IsOpen = $false; $script:win.Close() })
   [void]$acts.Children.Add($lock); [void]$acts.Children.Add($quit)
   [void]$fg.Children.Add($who); [void]$fg.Children.Add($acts)
@@ -892,29 +968,14 @@ public static class PillNative {
   $win.FindName('QuickBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-availablenetworks:' } })
   $win.FindName('ClockBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x4E) } else { Open-Link 'ms-settings:dateandtime' } })
   $win.FindName('DesktopBtn').Add_Click({ try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch { } })
-  # Windows opens its flyouts on the left when the display language reads right to left.
-  # Ask the settings the shell itself follows, not just this console's language.
-  $rtl = $false
-  $langNames = @()
-  try { $langNames += @((Get-ItemProperty 'HKCU:\Control Panel\Desktop' -ErrorAction Stop).PreferredUILanguages | Select-Object -First 1) } catch { }
-  try { $langNames += @((Get-ItemProperty 'HKCU:\Control Panel\Desktop\MuiCached' -ErrorAction Stop).MachinePreferredUILanguages | Select-Object -First 1) } catch { }
-  try { $langNames += @(Get-ChildItem 'HKCU:\Control Panel\International\User Profile' -ErrorAction Stop | Where-Object { $_.PSChildName -match '^[a-z]{2,3}(-|$)' } | Select-Object -First 1 | ForEach-Object { $_.PSChildName }) } catch { }
-  try { $langNames += [Globalization.CultureInfo]::CurrentUICulture.Name } catch { }
-  try { $langNames += [Globalization.CultureInfo]::CurrentCulture.Name } catch { }
-  foreach ($ln in $langNames) {
-    if (-not $ln) { continue }
-    try { if ([Globalization.CultureInfo]::GetCultureInfo([string]$ln).TextInfo.IsRightToLeft) { $rtl = $true; break } } catch { }
-  }
-  Step ("display languages: " + (($langNames | Where-Object { $_ }) -join ', ') + " -> right-to-left: $rtl")
-  if ($script:cfg.PSObject.Properties.Name -contains 'mirror') {
-    if ($script:cfg.mirror -eq $true) { $rtl = $true } elseif ($script:cfg.mirror -eq $false) { $rtl = $false }
-  }
+  $rtl = $script:rtl
   if ($rtl) {
     $trayPanel = $win.FindName('Tray'); $weatherPanel = $win.FindName('Weather')
     [Windows.Controls.Grid]::SetColumn($trayPanel, 0); [Windows.Controls.Grid]::SetColumn($weatherPanel, 2)
     $trayPanel.HorizontalAlignment = 'Left'; $weatherPanel.HorizontalAlignment = 'Right'
     $trayPanel.FlowDirection = 'RightToLeft'
     foreach ($b in $trayPanel.Children) { $b.FlowDirection = 'LeftToRight' }
+    $searchBtn.FlowDirection = 'RightToLeft'
     Step 'right-to-left layout: tray on the left'
   }
   $wp = $win.FindName('Weather')
@@ -930,11 +991,11 @@ public static class PillNative {
       $r = New-Object Windows.Rect($pt.X, 0, 1, 0)
       if ($script:isTop) { $r = New-Object Windows.Rect($pt.X, $script:win.ActualHeight, 1, 0) }
       $entries = @(
-        [pscustomobject]@{ Text = 'Task Manager'; Cmd = 'taskmgr' },
-        [pscustomobject]@{ Text = 'Taskbar settings'; Cmd = 'tbsettings' },
-        [pscustomobject]@{ Text = 'Show the desktop'; Cmd = 'desktop' },
+        [pscustomobject]@{ Text = (L 'taskmgr'); Cmd = 'taskmgr' },
+        [pscustomobject]@{ Text = (L 'tbsettings'); Cmd = 'tbsettings' },
+        [pscustomobject]@{ Text = (L 'desktop'); Cmd = 'desktop' },
         [pscustomobject]@{ Text = ''; Cmd = '-' },
-        [pscustomobject]@{ Text = 'Quit Pillbar'; Cmd = 'quit' }
+        [pscustomobject]@{ Text = (L 'quit'); Cmd = 'quit' }
       )
       Show-ContextMenu $s $entries $r
     } catch { Step "bar menu error: $($_ | Out-String)" }
@@ -943,15 +1004,15 @@ public static class PillNative {
   # ---------- weather (optional; set "weather": "Your City" in config.json) ----------
   function Get-WeatherText([int]$code) {
     switch ($code) {
-      0 { return 'Sunny' } 1 { return 'Mostly sunny' } 2 { return 'Partly cloudy' } 3 { return 'Cloudy' }
-      { $_ -in 45, 48 } { return 'Foggy' }
-      { $_ -ge 51 -and $_ -le 57 } { return 'Drizzle' }
-      { $_ -ge 61 -and $_ -le 67 } { return 'Rain' }
-      { $_ -ge 71 -and $_ -le 77 } { return 'Snow' }
-      { $_ -ge 80 -and $_ -le 82 } { return 'Showers' }
-      { $_ -ge 85 -and $_ -le 86 } { return 'Snow showers' }
-      { $_ -ge 95 } { return 'Thunderstorms' }
-      default { return 'Cloudy' }
+      0 { return (L 'w0') } 1 { return (L 'w1') } 2 { return (L 'w2') } 3 { return (L 'w3') }
+      { $_ -in 45, 48 } { return (L 'w45') }
+      { $_ -ge 51 -and $_ -le 57 } { return (L 'w51') }
+      { $_ -ge 61 -and $_ -le 67 } { return (L 'w61') }
+      { $_ -ge 71 -and $_ -le 77 } { return (L 'w71') }
+      { $_ -ge 80 -and $_ -le 82 } { return (L 'w80') }
+      { $_ -ge 85 -and $_ -le 86 } { return (L 'w85') }
+      { $_ -ge 95 } { return (L 'w95') }
+      default { return (L 'w3') }
     }
   }
   function Update-Weather {
@@ -1212,6 +1273,7 @@ catch {
     }
   ],
   "acrylic": false,
-  "mirror": "auto"
+  "mirror": "auto",
+  "language": "auto"
 }
 ::CFG-END::
