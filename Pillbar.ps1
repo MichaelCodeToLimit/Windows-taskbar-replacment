@@ -94,7 +94,7 @@ public static class PillNative {
   public static void Minimize(IntPtr h) { ShowWindow(h, 6); }
   public static void Activate(IntPtr h) { if (IsIconic(h)) ShowWindow(h, 9); SetForegroundWindow(h); }
   public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
-  public static void HideFromAltTab(IntPtr h) { SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x80); }
+  public static void HideFromAltTab(IntPtr h) { SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x80 | 0x08000000); }
 
   // Put the window exactly at x,y (pixels) and keep it above other windows.
   public static void PlaceWindow(IntPtr h, int x, int y, int w, int hgt) {
@@ -242,6 +242,11 @@ public static class PillNative {
     'pin' = @('Pin to taskbar', [regex]::Unescape('\u05D4\u05E6\u05DE\u05D3 \u05DC\u05E9\u05D5\u05E8\u05EA \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
     'closeall' = @('Close all windows', [regex]::Unescape('\u05E1\u05D2\u05D5\u05E8 \u05D0\u05EA \u05DB\u05DC \u05D4\u05D7\u05DC\u05D5\u05E0\u05D5\u05EA'))
     'close' = @('Close window', [regex]::Unescape('\u05E1\u05D2\u05D5\u05E8 \u05D7\u05DC\u05D5\u05DF'))
+    'tray_net' = @('Network settings', [regex]::Unescape('\u05D4\u05D2\u05D3\u05E8\u05D5\u05EA \u05E8\u05E9\u05EA'))
+    'tray_sound' = @('Sound settings', [regex]::Unescape('\u05D4\u05D2\u05D3\u05E8\u05D5\u05EA \u05E7\u05D5\u05DC'))
+    'tray_bt' = @('Bluetooth and devices', [regex]::Unescape('Bluetooth \u05D5\u05D4\u05EA\u05E7\u05E0\u05D9\u05DD'))
+    'tray_power' = @('Power and battery', [regex]::Unescape('\u05E6\u05E8\u05D9\u05DB\u05EA \u05D7\u05E9\u05DE\u05DC \u05D5\u05E1\u05D5\u05DC\u05DC\u05D4'))
+    'tray_display' = @('Display settings', [regex]::Unescape('\u05D4\u05D2\u05D3\u05E8\u05D5\u05EA \u05EA\u05E6\u05D5\u05D2\u05D4'))
     'taskmgr' = @('Task Manager', [regex]::Unescape('\u05DE\u05E0\u05D4\u05DC \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
     'tbsettings' = @('Taskbar settings', [regex]::Unescape('\u05D4\u05D2\u05D3\u05E8\u05D5\u05EA \u05E9\u05D5\u05E8\u05EA \u05D4\u05DE\u05E9\u05D9\u05DE\u05D5\u05EA'))
     'desktop' = @('Show the desktop', [regex]::Unescape('\u05D4\u05E6\u05D2 \u05D0\u05EA \u05E9\u05D5\u05DC\u05D7\u05DF \u05D4\u05E2\u05D1\u05D5\u05D3\u05D4'))
@@ -651,6 +656,7 @@ public static class PillNative {
       'close' { foreach ($h in @($c.Arg)) { [PillNative]::Close($h) } }
       'taskmgr' { Start-Process taskmgr.exe }
       'tbsettings' { Start-Process 'ms-settings:taskbar' }
+      'uri' { Start-Process $c.Arg }
       'desktop' { (New-Object -ComObject Shell.Application).ToggleDesktop() }
       'quit' { $script:win.Close() }
     }
@@ -896,12 +902,27 @@ public static class PillNative {
   }
   $script:isTop = $isTop
   # With useWindowsMenus the real Windows Start, Search and flyouts open (same keys as Win, Win+S ...).
-  $startBtn.Add_Click({ try { if ($script:native) { [PillNative]::WinCombo(0) } else { Show-Menu } } catch { Step "start error: $($_ | Out-String)" } })
-  $searchBtn.Add_Click({ try { if ($script:native) { [PillNative]::WinCombo(0x53) } else { Show-Menu } } catch { Step "search error: $($_ | Out-String)" } })
+  $startBtn.Add_Click({ try { if ($script:native) { $script:searchModeAt = [DateTime]::MinValue; $script:searchBox.Visibility = 'Visible'; [PillNative]::WinCombo(0) } else { Show-Menu } } catch { Step "start error: $($_ | Out-String)" } })
+  $searchBtn.Add_Click({ try { if ($script:native) { $script:searchModeAt = Get-Date; [PillNative]::WinCombo(0x53) } else { Show-Menu } } catch { Step "search error: $($_ | Out-String)" } })
   $startBtn.Add_MouseRightButtonUp({ param($s, $e) try { [PillNative]::WinCombo(0x58) } catch { }; $e.Handled = $true })
 
   # ---------- tray buttons ----------
   function Open-Link([string]$addr) { try { Start-Process $addr } catch { } }
+  $win.FindName('ChevBtn').Add_Click({
+    param($s, $e)
+    try {
+      $entries = @(
+        [pscustomobject]@{ Text = (L 'tray_net'); Cmd = 'uri'; Arg = 'ms-settings:network' },
+        [pscustomobject]@{ Text = (L 'tray_sound'); Cmd = 'uri'; Arg = 'ms-settings:sound' },
+        [pscustomobject]@{ Text = (L 'tray_bt'); Cmd = 'uri'; Arg = 'ms-settings:bluetooth' },
+        [pscustomobject]@{ Text = (L 'tray_power'); Cmd = 'uri'; Arg = 'ms-settings:powersleep' },
+        [pscustomobject]@{ Text = (L 'tray_display'); Cmd = 'uri'; Arg = 'ms-settings:display' },
+        [pscustomobject]@{ Text = ''; Cmd = '-' },
+        [pscustomobject]@{ Text = (L 'taskmgr'); Cmd = 'taskmgr' }
+      )
+      Show-ContextMenu $s $entries (New-Object Windows.Rect(0, 0, $s.ActualWidth, 0))
+    } catch { Step "tray menu error: $($_ | Out-String)" }
+  })
   $win.FindName('TaskViewBtn').Add_Click({ try { [PillNative]::WinCombo(0x09) } catch { } })
   $win.FindName('LangBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x20) } else { Open-Link 'ms-settings:regionlanguage' } })
   $win.FindName('QuickBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-availablenetworks:' } })
@@ -1025,6 +1046,7 @@ public static class PillNative {
   $script:scale = 1.0
   $script:docked = $false
   $script:tick = 0
+  $script:searchModeAt = [DateTime]::MinValue
   $win.Add_Loaded({
     try {
       Step 'window loaded'
@@ -1070,14 +1092,17 @@ public static class PillNative {
       if ($f -ne $script:hwnd -and $f -ne [IntPtr]::Zero) { $script:lastFg = $f }
       # While the real Windows Search is open it draws its own search field over the bar:
       # hide Pillbar's Search box so two boxes are never stacked.
-      if ($script:native -and $f -ne $script:searchFg) {
-        $script:searchFg = $f
-        $hide = $false
+      if ($script:native -and $script:searchModeAt -gt [DateTime]::MinValue) {
+        $isHost = $false
         if ($f -ne [IntPtr]::Zero -and $f -ne $script:hwnd) {
           $fi = Get-ProcInfo ([PillNative]::PidOf($f))
-          if ($fi.Name -match '^(SearchHost|SearchApp|SearchUI)$') { $hide = $true }
+          if ($fi.Name -match '^(SearchHost|SearchApp|SearchUI|StartMenuExperienceHost)$') { $isHost = $true }
         }
-        $script:searchBox.Visibility = $(if ($hide) { 'Hidden' } else { 'Visible' })
+        if ($isHost) { $script:searchBox.Visibility = 'Hidden' }
+        elseif (((Get-Date) - $script:searchModeAt).TotalMilliseconds -gt 1500) {
+          $script:searchModeAt = [DateTime]::MinValue
+          $script:searchBox.Visibility = 'Visible'
+        }
       }
       $script:tick++
       if ($script:tick -eq 10) { Step ('window after 4s ' + [PillNative]::Describe($script:hwnd)) }
