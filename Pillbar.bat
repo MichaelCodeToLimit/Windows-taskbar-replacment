@@ -1110,6 +1110,7 @@ public static class PillNative {
   $script:docked = $false
   $script:tick = 0
   $script:searchModeAt = [DateTime]::MinValue
+  $script:taskViewOpen = $false
   $win.Add_Loaded({
     try {
       Step 'window loaded'
