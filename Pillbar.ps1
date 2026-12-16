@@ -130,6 +130,7 @@ public static class PillNative {
     IntPtr h = FindWindow("Shell_TrayWnd", null);
     if (h != IntPtr.Zero && IsWindowVisible(h)) ShowTaskbar(false);
   }
+  public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   public static int[] GetRect(IntPtr h) {
     RECT r; GetWindowRect(h, out r);
     return new int[] { r.left, r.top, r.right, r.bottom };
@@ -358,6 +359,7 @@ public static class PillNative {
   $script:chip = $win.FindResource('Chip')
   $startBtn = $win.FindName('StartBtn')
   $searchBtn = $win.FindName('SearchBtn')
+  $script:searchBox = $searchBtn
   $script:clockTime = $win.FindName('ClockTime')
   $script:clockDate = $win.FindName('ClockDate')
   $langText = $win.FindName('LangText')
@@ -1005,6 +1007,17 @@ public static class PillNative {
       $script:clockDate.Text = $now.ToString('d')
       $f = [PillNative]::GetForegroundWindow()
       if ($f -ne $script:hwnd -and $f -ne [IntPtr]::Zero) { $script:lastFg = $f }
+      # While the real Windows Search / Start is open it draws its own search field over the bar:
+      # hide Pillbar's Search box so two boxes are never stacked.
+      if ($script:native -and $f -ne $script:searchFg) {
+        $script:searchFg = $f
+        $hide = $false
+        if ($f -ne [IntPtr]::Zero -and $f -ne $script:hwnd) {
+          $fi = Get-ProcInfo ([PillNative]::PidOf($f))
+          if ($fi.Name -match '^(SearchHost|SearchApp|SearchUI|StartMenuExperienceHost)$') { $hide = $true }
+        }
+        $script:searchBox.Visibility = $(if ($hide) { 'Hidden' } else { 'Visible' })
+      }
       $script:tick++
       if ($script:tick -eq 10) { Step ('window after 4s ' + [PillNative]::Describe($script:hwnd)) }
       if ($script:docked) {
