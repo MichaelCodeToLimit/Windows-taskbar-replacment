@@ -191,6 +191,8 @@ public static class PillNative {
     IntPtr h = FindWindow("Shell_TrayWnd", null);
     if (h != IntPtr.Zero && IsWindowVisible(h)) ShowTaskbar(false);
   }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder sb, int max);
+  public static string ClassOf(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetClassNameW(h, sb, 256); return sb.ToString(); }
   public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   public static int[] GetRect(IntPtr h) {
     RECT r; GetWindowRect(h, out r);
@@ -1165,13 +1167,25 @@ public static class PillNative {
           $script:searchBox.Visibility = 'Visible'
         }
       }
+      if ($script:hideTaskbar -and $script:docked -and $f -ne [IntPtr]::Zero -and $f -ne $script:hwnd) {
+        $tv = $false
+        if ([PillNative]::ClassOf($f) -eq 'XamlExplorerHostIslandWindow') {
+          $gr = [PillNative]::GetRect($f)
+          if (($gr[2] - $gr[0]) -ge ($script:wantRect[2] * 0.95) -and ($gr[3] - $gr[1]) -ge ($script:wantRect[1] * 0.9)) { $tv = $true }
+        }
+        if ($tv -ne $script:taskViewOpen) {
+          $script:taskViewOpen = $tv
+          [PillNative]::ShowTaskbar($tv)
+          Step ("Task View " + $(if ($tv) { 'opened: real taskbar shown' } else { 'closed: real taskbar hidden' }))
+        }
+      }
       $script:tick++
       if ($script:tick -eq 10) { Step ('window after 4s ' + [PillNative]::Describe($script:hwnd)) }
       if ($script:docked) {
         $cur = "$([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenWidth * $script:scale)) x $([int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $script:scale))"
         if ($cur -ne $script:screenSig) { Dock-Bar }
         if ($script:tick % 6 -eq 0) {
-          if ($script:hideTaskbar) { [PillNative]::HideTaskbarIfVisible() }
+          if ($script:hideTaskbar -and -not $script:taskViewOpen) { [PillNative]::HideTaskbarIfVisible() }
           Fix-BarSize
           [PillNative]::KeepTop($script:hwnd)
         }
