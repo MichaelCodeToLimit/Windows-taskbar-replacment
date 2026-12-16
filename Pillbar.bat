@@ -11,12 +11,19 @@ setlocal
 set "PB=%~f0"
 set "PILLBAR_DIR=%LOCALAPPDATA%\Pillbar"
 if not exist "%PILLBAR_DIR%" mkdir "%PILLBAR_DIR%"
+set "PB_STAMP="
+for %%F in ("%~f0") do set "PB_STAMP=%%~zF-%%~tF"
+set "PB_OLD="
+if exist "%PILLBAR_DIR%\\stamp.txt" set /p PB_OLD=<"%PILLBAR_DIR%\\stamp.txt"
+if "%PB_STAMP%"=="%PB_OLD%" if exist "%PILLBAR_DIR%\\Pillbar.ps1" goto :unpacked
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:PB);$m=[regex]::Match($t,'(?s)::PS1-BEGIN::\r?\n(.*?)\r?\n::PS1-END::');[IO.File]::WriteAllText($env:PILLBAR_DIR+'\Pillbar.ps1',$m.Groups[1].Value);$c=$env:PILLBAR_DIR+'\config.json';if(-not (Test-Path $c)){$m=[regex]::Match($t,'(?s)::CFG-BEGIN::\r?\n(.*?)\r?\n::CFG-END::');[IO.File]::WriteAllText($c,$m.Groups[1].Value)}"
 if errorlevel 1 (
   echo Pillbar could not unpack itself. PowerShell may be blocked on this PC.
   pause
   exit /b 1
 )
+>"%PILLBAR_DIR%\\stamp.txt" echo %PB_STAMP%
+:unpacked
 if /i "%~1"=="/restore" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%PILLBAR_DIR%\\Pillbar.ps1" -RestoreTaskbar
   echo The Windows taskbar has been shown again.
@@ -76,7 +83,7 @@ try {
   Step 'assemblies loaded'
 
   if (-not ([System.Management.Automation.PSTypeName]'PillNative').Type) {
-    Add-Type -TypeDefinition @'
+    $nativeSrc = @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -232,6 +239,20 @@ public static class PillNative {
   }
 }
 '@
+    # Compile once, then load the saved DLL on later starts (saves about a second).
+    $loaded = $false
+    try {
+      $sha = New-Object Security.Cryptography.SHA1Managed
+      $hash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($nativeSrc))) -replace '-', '').Substring(0, 12)
+      $dll = Join-Path $script:root ("native-$hash.dll")
+      if (-not (Test-Path $dll)) {
+        Get-ChildItem -Path $script:root -Filter 'native-*.dll' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        Add-Type -TypeDefinition $nativeSrc -OutputAssembly $dll -ErrorAction Stop
+      }
+      Add-Type -Path $dll -ErrorAction Stop
+      $loaded = $true
+    } catch { }
+    if (-not $loaded -and -not ([System.Management.Automation.PSTypeName]'PillNative').Type) { Add-Type -TypeDefinition $nativeSrc }
   }
   Step 'native code compiled'
   if ($RestoreTaskbar) {
@@ -250,7 +271,7 @@ public static class PillNative {
   $script:bc = New-Object Windows.Media.BrushConverter
   $script:native = if ($cfg.PSObject.Properties.Name -contains 'useWindowsMenus') { [bool]$cfg.useWindowsMenus } else { $true }
   $script:hideTaskbar = if ($cfg.PSObject.Properties.Name -contains 'hideWindowsTaskbar') { [bool]$cfg.hideWindowsTaskbar } else { $true }
-  $script:blur = if ($cfg.PSObject.Properties.Name -contains 'blur') { [bool]$cfg.blur } else { $true }
+  $script:blur = if ($cfg.PSObject.Properties.Name -contains 'acrylic') { [bool]$cfg.acrylic } else { $false }
 
   # ---------- theme (follows Windows light/dark) ----------
   $light = $false
@@ -682,14 +703,17 @@ public static class PillNative {
 
   function Update-Items {
     $raw = @([PillNative]::GetWindows($script:ownPid))
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append($script:lastFg)
+    foreach ($w in $raw) { [void]$sb.Append('|').Append($w.Handle).Append('~').Append($w.Title).Append('~').Append($w.Minimized) }
+    $sig = $sb.ToString()
+    if ($sig -eq $script:lastSig) { return }
+    $script:lastSig = $sig
     $wins = @()
     foreach ($w in $raw) {
       $info = Get-ProcInfo $w.Pid
       $wins += [pscustomobject]@{ Handle = $w.Handle; Title = $w.Title; Minimized = $w.Minimized; Name = $info.Name.ToLower(); Path = $info.Path }
     }
-    $sig = "$($script:lastFg)|" + (($wins | ForEach-Object { "$($_.Handle)~$($_.Title)~$($_.Minimized)" }) -join '|')
-    if ($sig -eq $script:lastSig) { return }
-    $script:lastSig = $sig
     $script:items.Children.Clear()
     $used = @{}
     foreach ($pin in $script:pins) {
@@ -717,7 +741,8 @@ public static class PillNative {
     }
   }
 
-  # ---------- start menu ----------
+  # ---------- start menu (built on first use) ----------
+  $script:menuInit = {
   $popup = New-Object Windows.Controls.Primitives.Popup
   $popup.AllowsTransparency = $true; $popup.StaysOpen = $false
   $popup.PlacementTarget = $win
@@ -832,12 +857,18 @@ public static class PillNative {
   $footer.Child = $fg
   [void]$stack.Children.Add($footer)
   $popup.Child = $outer
-  Step 'menu built'
-
+  $script:popW = $popW
   $script:popupClosedAt = [DateTime]::MinValue
   $popup.Add_Closed({ $script:popupClosedAt = Get-Date })
   $popup.Add_Opened({ [void]$script:runBox.Dispatcher.BeginInvoke([Action]{ [void]$script:runBox.Focus() }) })
+  Step 'menu built'
+  }
+  $script:menuBuilt = $false
+  function Ensure-Menu {
+    if (-not $script:menuBuilt) { $script:menuBuilt = $true; . $script:menuInit }
+  }
   function Show-Menu {
+    Ensure-Menu
     if (((Get-Date) - $script:popupClosedAt).TotalMilliseconds -lt 250) { return }   # click that just closed it
     if ($script:popup.IsOpen) { $script:popup.IsOpen = $false; return }
     $w = $script:win.ActualWidth
@@ -846,7 +877,6 @@ public static class PillNative {
     $script:popup.PlacementRectangle = New-Object Windows.Rect((($w - $total) / 2), $y, $total, 0)
     $script:popup.IsOpen = $true
   }
-  $script:popW = $popW
   $script:isTop = $isTop
   # With useWindowsMenus the real Windows Start, Search and flyouts open (same keys as Win, Win+S ...).
   $startBtn.Add_Click({ try { if ($script:native) { [PillNative]::WinCombo(0) } else { Show-Menu } } catch { Step "start error: $($_ | Out-String)" } })
@@ -1050,7 +1080,6 @@ catch {
   "theme": "auto",
   "coverTaskbar": true,
   "hideWindowsTaskbar": true,
-  "blur": true,
   "importPinned": true,
   "weather": "",
   "height": 48,
@@ -1143,6 +1172,7 @@ catch {
       "run": "explorer.exe",
       "args": "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"
     }
-  ]
+  ],
+  "acrylic": false
 }
 ::CFG-END::

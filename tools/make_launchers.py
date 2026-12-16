@@ -127,12 +127,19 @@ setlocal
 set "PB=%~f0"
 set "PILLBAR_DIR=%LOCALAPPDATA%\Pillbar"
 if not exist "%PILLBAR_DIR%" mkdir "%PILLBAR_DIR%"
+set "PB_STAMP="
+for %%F in ("%~f0") do set "PB_STAMP=%%~zF-%%~tF"
+set "PB_OLD="
+if exist "%PILLBAR_DIR%\\stamp.txt" set /p PB_OLD=<"%PILLBAR_DIR%\\stamp.txt"
+if "%PB_STAMP%"=="%PB_OLD%" if exist "%PILLBAR_DIR%\\Pillbar.ps1" goto :unpacked
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:PB);$m=[regex]::Match($t,'(?s)::PS1-BEGIN::\r?\n(.*?)\r?\n::PS1-END::');[IO.File]::WriteAllText($env:PILLBAR_DIR+'\Pillbar.ps1',$m.Groups[1].Value);$c=$env:PILLBAR_DIR+'\config.json';if(-not (Test-Path $c)){$m=[regex]::Match($t,'(?s)::CFG-BEGIN::\r?\n(.*?)\r?\n::CFG-END::');[IO.File]::WriteAllText($c,$m.Groups[1].Value)}"
 if errorlevel 1 (
   echo Pillbar could not unpack itself. PowerShell may be blocked on this PC.
   pause
   exit /b 1
 )
+>"%PILLBAR_DIR%\\stamp.txt" echo %PB_STAMP%
+:unpacked
 if /i "%~1"=="/restore" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%PILLBAR_DIR%\\Pillbar.ps1" -RestoreTaskbar
   echo The Windows taskbar has been shown again.

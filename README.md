@@ -97,7 +97,7 @@ Run `Pillbar.bat /config` to open it, edit, save, then quit and restart the bar.
 | `coverTaskbar` | `true` puts the bar at the very bottom of the screen, over any existing taskbar |
 | `useWindowsMenus` | `true` (default): Start, Search, Wi-Fi/volume, clock and Task View open the **real** Windows flyouts. `false` uses Pillbar's own start menu and the Settings pages |
 | `hideWindowsTaskbar` | `true` (default) hides the real Windows taskbar while Pillbar runs, so Pillbar really is at the bottom. It comes back when you quit Pillbar, even if Pillbar is closed in a hurry. If it is ever stuck hidden, run `Pillbar.bat /restore` |
-| `blur` | `true` gives the frosted-glass look of the real taskbar; `false` uses a plain solid bar |
+| `acrylic` | `true` gives the frosted-glass look of the real taskbar but is slow on PCs without a graphics card; `false` (default) uses a plain solid bar |
 | `importPinned` | `true` copies the apps pinned on your Windows taskbar. If none are found, `pinned` is used |
 | `weather` | A city name, like `"London"`, shows a weather widget on the left. Empty hides it. It looks up the city on open-meteo.com every 30 minutes and sends nothing else |
 | `accent` | Optional highlight colour, e.g. `"#7C5CFF"` |
