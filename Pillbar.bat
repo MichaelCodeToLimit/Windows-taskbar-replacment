@@ -284,11 +284,11 @@ public static class PillNative {
     } catch { }
   }
   if ($light) {
-    $pal = @{ BarBg = '#F2EEF1F8'; Border = '#18000000'; Hover = '#12000000'; Press = '#0A000000'; Fg = '#1B1B1B'; Fg2 = '#5C5C5C';
-              BarBgBlur = '#D8EEF1F8'; Accent = '#005FB8'; Inactive = '#7A7A7A'; Logo = '#0078D4'; PopBg = '#F7F3F3F3'; PopBorder = '#22000000';
+    $pal = @{ BarBg = '#F5F3F3F3'; Border = '#1A000000'; ActiveBg = '#B3FFFFFF'; Hover = '#12000000'; Press = '#0A000000'; Fg = '#1B1B1B'; Fg2 = '#5C5C5C';
+              BarBgBlur = '#D8F3F3F3'; Accent = '#005FB8'; Inactive = '#7A7A7A'; Logo = '#0078D4'; PopBg = '#F7F3F3F3'; PopBorder = '#22000000';
               SearchBg = '#E6FFFFFF'; FooterBg = '#F0E6E9EF'; Tile = '#0F000000'; SBox = '#EBFFFFFF'; SBoxB = '#1A000000'; SBoxH = '#FFFFFFFF' }
   } else {
-    $pal = @{ BarBg = '#F2202020'; Border = '#18FFFFFF'; Hover = '#1AFFFFFF'; Press = '#0DFFFFFF'; Fg = '#FFFFFF'; Fg2 = '#C8C8C8';
+    $pal = @{ BarBg = '#F21F1F1F'; Border = '#18FFFFFF'; ActiveBg = '#17FFFFFF'; Hover = '#1AFFFFFF'; Press = '#0DFFFFFF'; Fg = '#FFFFFF'; Fg2 = '#C8C8C8';
               BarBgBlur = '#D8202020'; Accent = '#60CDFF'; Inactive = '#9B9B9B'; Logo = '#4CC2FF'; PopBg = '#F72C2C2C'; PopBorder = '#2AFFFFFF';
               SearchBg = '#1FFFFFFF'; FooterBg = '#F41C1C1C'; Tile = '#14FFFFFF'; SBox = '#E63A3A3A'; SBoxB = '#1FFFFFFF'; SBoxH = '#F04A4A4A' }
   }
@@ -308,7 +308,7 @@ public static class PillNative {
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None" AllowsTransparency="@@ALLOWT@@" Background="Transparent"
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
-        Title="Pillbar" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        Title="Pillbar" UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display"
         FontFamily="Segoe UI Variable Text, Segoe UI">
   <Window.Resources>
     <Style x:Key="Chip" TargetType="Button">
@@ -582,7 +582,7 @@ public static class PillNative {
       $bar = New-Object Windows.Shapes.Rectangle
       $bar.Height = 3; $bar.RadiusX = 1.5; $bar.RadiusY = 1.5
       $bar.VerticalAlignment = 'Bottom'; $bar.HorizontalAlignment = 'Center'; $bar.Margin = New-Object Windows.Thickness(0, 0, 0, 2)
-      if ($state -eq 'active') { $bar.Width = 16; $bar.Fill = $script:accentBrush } else { $bar.Width = 6; $bar.Fill = $script:inactiveBrush }
+      if ($state -eq 'active') { $bar.Width = 16; $bar.Fill = $script:accentBrush; $btn.Background = Get-Brush $script:pal.ActiveBg } else { $bar.Width = 6; $bar.Fill = $script:inactiveBrush }
       [void]$g.Children.Add($bar)
     }
     $btn.Content = $g
@@ -890,6 +890,19 @@ public static class PillNative {
   $win.FindName('QuickBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-availablenetworks:' } })
   $win.FindName('ClockBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x4E) } else { Open-Link 'ms-settings:dateandtime' } })
   $win.FindName('DesktopBtn').Add_Click({ try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch { } })
+  $rtl = $false
+  try { $rtl = [Globalization.CultureInfo]::CurrentUICulture.TextInfo.IsRightToLeft } catch { }
+  if ($script:cfg.PSObject.Properties.Name -contains 'mirror') {
+    if ($script:cfg.mirror -eq $true) { $rtl = $true } elseif ($script:cfg.mirror -eq $false) { $rtl = $false }
+  }
+  if ($rtl) {
+    $trayPanel = $win.FindName('Tray'); $weatherPanel = $win.FindName('Weather')
+    [Windows.Controls.Grid]::SetColumn($trayPanel, 0); [Windows.Controls.Grid]::SetColumn($weatherPanel, 2)
+    $trayPanel.HorizontalAlignment = 'Left'; $weatherPanel.HorizontalAlignment = 'Right'
+    $trayPanel.FlowDirection = 'RightToLeft'
+    foreach ($b in $trayPanel.Children) { $b.FlowDirection = 'LeftToRight' }
+    Step 'right-to-left layout: tray on the left'
+  }
   $wp = $win.FindName('Weather')
   $wp.Background = [Windows.Media.Brushes]::Transparent
   $wp.Add_MouseLeftButtonUp({ try { [PillNative]::WinCombo(0x57) } catch { } })
@@ -1173,6 +1186,7 @@ catch {
       "args": "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"
     }
   ],
-  "acrylic": false
+  "acrylic": false,
+  "mirror": "auto"
 }
 ::CFG-END::
