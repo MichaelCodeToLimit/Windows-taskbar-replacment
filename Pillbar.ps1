@@ -829,8 +829,20 @@ public static class PillNative {
   $win.FindName('QuickBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-availablenetworks:' } })
   $win.FindName('ClockBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x4E) } else { Open-Link 'ms-settings:dateandtime' } })
   $win.FindName('DesktopBtn').Add_Click({ try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch { } })
+  # Windows opens its flyouts on the left when the display language reads right to left.
+  # Ask the settings the shell itself follows, not just this console's language.
   $rtl = $false
-  try { $rtl = [Globalization.CultureInfo]::CurrentUICulture.TextInfo.IsRightToLeft } catch { }
+  $langNames = @()
+  try { $langNames += @((Get-ItemProperty 'HKCU:\Control Panel\Desktop' -ErrorAction Stop).PreferredUILanguages | Select-Object -First 1) } catch { }
+  try { $langNames += @((Get-ItemProperty 'HKCU:\Control Panel\Desktop\MuiCached' -ErrorAction Stop).MachinePreferredUILanguages | Select-Object -First 1) } catch { }
+  try { $langNames += @(Get-ChildItem 'HKCU:\Control Panel\International\User Profile' -ErrorAction Stop | Where-Object { $_.PSChildName -match '^[a-z]{2,3}(-|$)' } | Select-Object -First 1 | ForEach-Object { $_.PSChildName }) } catch { }
+  try { $langNames += [Globalization.CultureInfo]::CurrentUICulture.Name } catch { }
+  try { $langNames += [Globalization.CultureInfo]::CurrentCulture.Name } catch { }
+  foreach ($ln in $langNames) {
+    if (-not $ln) { continue }
+    try { if ([Globalization.CultureInfo]::GetCultureInfo([string]$ln).TextInfo.IsRightToLeft) { $rtl = $true; break } } catch { }
+  }
+  Step ("display languages: " + (($langNames | Where-Object { $_ }) -join ', ') + " -> right-to-left: $rtl")
   if ($script:cfg.PSObject.Properties.Name -contains 'mirror') {
     if ($script:cfg.mirror -eq $true) { $rtl = $true } elseif ($script:cfg.mirror -eq $false) { $rtl = $false }
   }
