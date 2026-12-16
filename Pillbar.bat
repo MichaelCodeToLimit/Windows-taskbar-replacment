@@ -158,6 +158,11 @@ public static class PillNative {
       return r != 0;
     } catch { return false; }
   }
+  public static void WinCombo(byte key) {
+    keybd_event(0x5B, 0, 0, UIntPtr.Zero);
+    if (key != 0) { keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero); }
+    keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+  }
   public static void SendWinTab() {
     keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x09, 0, 0, UIntPtr.Zero);
     keybd_event(0x09, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero);
@@ -202,6 +207,7 @@ public static class PillNative {
   $script:barH = if ($cfg.height) { [double]$cfg.height } else { 48 }
   $script:cover = if ($cfg.PSObject.Properties.Name -contains 'coverTaskbar') { [bool]$cfg.coverTaskbar } else { $true }
   $script:bc = New-Object Windows.Media.BrushConverter
+  $script:native = if ($cfg.PSObject.Properties.Name -contains 'useWindowsMenus') { [bool]$cfg.useWindowsMenus } else { $true }
   $script:blur = if ($cfg.PSObject.Properties.Name -contains 'blur') { [bool]$cfg.blur } else { $true }
 
   # ---------- theme (follows Windows light/dark) ----------
@@ -456,19 +462,35 @@ public static class PillNative {
     } catch { }
     return $out
   }
-  $pinList = @($cfg.pinned)
-  if ($cfg.importPinned -ne $false) {
+  $script:pinsPath = Join-Path $script:root 'pins.json'
+  $script:pinList = @($cfg.pinned)
+  $havePins = $false
+  if (Test-Path -LiteralPath $script:pinsPath) {
+    try {
+      $saved = @(Get-Content -Raw -Encoding UTF8 $script:pinsPath | ConvertFrom-Json)
+      $script:pinList = $saved; $havePins = $true
+    } catch { Step "could not read pins.json: $($_.Exception.Message)" }
+  }
+  if (-not $havePins -and $cfg.importPinned -ne $false) {
     $imported = @(Get-ImportedPins)
     Step "imported $($imported.Count) pinned apps from the Windows taskbar"
-    if ($imported.Count -gt 0) { $pinList = $imported }
+    if ($imported.Count -gt 0) { $script:pinList = $imported }
   }
-  $script:pins = @()
-  foreach ($it in $pinList) {
-    $exe = Resolve-Exe $it.run
-    $key = ''
-    if ($exe) { $key = [IO.Path]::GetFileNameWithoutExtension($exe).ToLower() }
-    $script:pins += [pscustomobject]@{ Item = $it; Icon = (Get-FileIcon $exe); Key = $key }
+
+  function Build-Pins {
+    $script:pins = @()
+    foreach ($it in @($script:pinList)) {
+      $exe = Resolve-Exe $it.run
+      $key = ''
+      if ($exe) { $key = [IO.Path]::GetFileNameWithoutExtension($exe).ToLower() }
+      $script:pins += [pscustomobject]@{ Item = $it; Icon = (Get-FileIcon $exe); Key = $key; Exe = $exe }
+    }
   }
+  function Save-Pins {
+    try { ConvertTo-Json -InputObject @($script:pinList) -Depth 3 | Set-Content -Path $script:pinsPath -Encoding UTF8 }
+    catch { Step "could not save pins: $($_.Exception.Message)" }
+  }
+  Build-Pins
   Step "pinned apps ready ($($script:pins.Count))"
 
   # ---------- taskbar buttons ----------
@@ -523,6 +545,95 @@ public static class PillNative {
     Update-Items
   }
 
+  # ---------- right-click menus, pin / unpin, middle-click ----------
+  function Start-NewInstance($t) {
+    if ($t.Item) { Invoke-Launch $t.Item }
+    elseif ($t.Path) { Start-Process -FilePath $t.Path }
+  }
+  function Pin-App($t) {
+    $desc = ''
+    try { $desc = (Get-Item -LiteralPath $t.Path).VersionInfo.FileDescription } catch { }
+    if (-not $desc) { $desc = [IO.Path]::GetFileNameWithoutExtension($t.Path) }
+    $script:pinList = @($script:pinList) + [pscustomobject]@{ name = $desc; icon = [string][char]0xE737; run = $t.Path; args = '' }
+    Save-Pins; Build-Pins
+  }
+  function Unpin-App($t) {
+    $script:pinList = @($script:pinList | Where-Object { -not ($_.run -eq $t.Item.run -and [string]$_.args -eq [string]$t.Item.args) })
+    Save-Pins; Build-Pins
+  }
+  function Invoke-MenuCommand($c) {
+    switch ($c.Cmd) {
+      'new' { Start-NewInstance $c.Arg }
+      'pin' { Pin-App $c.Arg }
+      'unpin' { Unpin-App $c.Arg }
+      'close' { foreach ($h in @($c.Arg)) { [PillNative]::Close($h) } }
+      'taskmgr' { Start-Process taskmgr.exe }
+      'tbsettings' { Start-Process 'ms-settings:taskbar' }
+      'desktop' { (New-Object -ComObject Shell.Application).ToggleDesktop() }
+      'quit' { $script:win.Close() }
+    }
+    $script:lastSig = ''
+  }
+
+  function Show-ContextMenu($anchor, $entries, $rect) {
+    $p = New-Object Windows.Controls.Primitives.Popup
+    $p.AllowsTransparency = $true; $p.StaysOpen = $false; $p.PopupAnimation = 'Fade'
+    $p.PlacementTarget = $anchor
+    if ($rect) { $p.PlacementRectangle = $rect }
+    $p.Placement = if ($script:isTop) { 'Bottom' } else { 'Top' }
+    $b = New-Object Windows.Controls.Border
+    $b.Margin = New-Object Windows.Thickness(12, 12, 12, 8)
+    $b.Background = Get-Brush $script:pal.PopBg
+    $b.BorderBrush = Get-Brush $script:pal.PopBorder; $b.BorderThickness = New-Object Windows.Thickness(1)
+    $b.CornerRadius = New-Object Windows.CornerRadius(8); $b.Padding = New-Object Windows.Thickness(4)
+    $sh = New-Object Windows.Media.Effects.DropShadowEffect
+    $sh.BlurRadius = 20; $sh.ShadowDepth = 4; $sh.Opacity = 0.3
+    $b.Effect = $sh
+    $col = New-Object Windows.Controls.StackPanel
+    foreach ($en in $entries) {
+      if ($en.Cmd -eq '-') {
+        $sp = New-Object Windows.Controls.Border
+        $sp.Height = 1; $sp.Background = Get-Brush $script:pal.PopBorder; $sp.Margin = New-Object Windows.Thickness(8, 4, 8, 4)
+        [void]$col.Children.Add($sp); continue
+      }
+      $bt = New-Object Windows.Controls.Button
+      $bt.Style = $script:chip; $bt.Height = 34; $bt.Padding = New-Object Windows.Thickness(12, 0, 12, 0)
+      $tx = New-Object Windows.Controls.TextBlock
+      $tx.Text = $en.Text; $tx.Foreground = $script:fgBrush; $tx.FontSize = 13; $tx.Width = 188
+      $tx.VerticalAlignment = 'Center'; $tx.TextAlignment = 'Left'
+      $bt.Content = $tx; $bt.Tag = $en
+      $bt.Add_Click({ param($s, $e) $script:ctxPopup.IsOpen = $false; try { Invoke-MenuCommand $s.Tag } catch { Step "menu command error: $($_ | Out-String)" } })
+      [void]$col.Children.Add($bt)
+    }
+    $b.Child = $col
+    $p.Child = $b
+    $script:ctxPopup = $p
+    $p.IsOpen = $true
+  }
+
+  function Show-AppMenu($btn) {
+    $t = $btn.Tag
+    $entries = @()
+    if (($t.Pinned -and $t.Item) -or $t.Path) { $entries += [pscustomobject]@{ Text = 'Open new window'; Cmd = 'new'; Arg = $t } }
+    if ($t.Pinned) { $entries += [pscustomobject]@{ Text = 'Unpin from taskbar'; Cmd = 'unpin'; Arg = $t } }
+    elseif ($t.Path) { $entries += [pscustomobject]@{ Text = 'Pin to taskbar'; Cmd = 'pin'; Arg = $t } }
+    $n = @($t.Handles).Count
+    if ($n -gt 0) {
+      $label = if ($n -gt 1) { 'Close all windows' } else { 'Close window' }
+      $entries += [pscustomobject]@{ Text = $label; Cmd = 'close'; Arg = @($t.Handles) }
+    }
+    if ($entries.Count -gt 0) { Show-ContextMenu $btn $entries $null }
+  }
+
+  function Add-ItemEvents($btn) {
+    $btn.Add_Click({ param($s, $e) try { Invoke-ItemClick $s.Tag } catch { Step "click error: $($_ | Out-String)" } })
+    $btn.Add_MouseRightButtonUp({ param($s, $e) try { Show-AppMenu $s } catch { Step "menu error: $($_ | Out-String)" }; $e.Handled = $true })
+    $btn.Add_PreviewMouseUp({
+      param($s, $e)
+      if ($e.ChangedButton -eq 'Middle') { try { Start-NewInstance $s.Tag } catch { Step "new window error: $($_ | Out-String)" }; $e.Handled = $true }
+    })
+  }
+
   function Update-Items {
     $raw = @([PillNative]::GetWindows($script:ownPid))
     $wins = @()
@@ -544,23 +655,18 @@ public static class PillNative {
         $state = 'open'
         foreach ($m in $mine) { if ($m.Handle -eq $script:lastFg -and -not $m.Minimized) { $state = 'active' } }
       }
-      $tag = [pscustomobject]@{ Item = $pin.Item; Handles = @($mine | ForEach-Object { $_.Handle }) }
+      $tag = [pscustomobject]@{ Item = $pin.Item; Handles = @($mine | ForEach-Object { $_.Handle }); Path = $pin.Exe; Pinned = $true }
       $btn = New-IconButton $pin.Icon $pin.Item.icon $pin.Item.name $state $tag
-      $btn.Add_Click({ param($s, $e) try { Invoke-ItemClick $s.Tag } catch { Step "click error: $($_ | Out-String)" } })
+      Add-ItemEvents $btn
       [void]$script:items.Children.Add($btn)
     }
     foreach ($w in $wins) {
       if ($used.ContainsKey("$($w.Handle)")) { continue }
       $state = 'open'
       if ($w.Handle -eq $script:lastFg -and -not $w.Minimized) { $state = 'active' }
-      $tag = [pscustomobject]@{ Item = $null; Handles = @($w.Handle) }
+      $tag = [pscustomobject]@{ Item = $null; Handles = @($w.Handle); Path = $w.Path; Pinned = $false }
       $btn = New-IconButton (Get-FileIcon $w.Path) ([string][char]0xE737) $w.Title $state $tag
-      $btn.Add_Click({ param($s, $e) try { Invoke-ItemClick $s.Tag } catch { Step "click error: $($_ | Out-String)" } })
-      $cm = New-Object Windows.Controls.ContextMenu
-      $mi = New-Object Windows.Controls.MenuItem; $mi.Header = 'Close window'; $mi.Tag = $w.Handle
-      $mi.Add_Click({ param($s, $e) [PillNative]::Close($s.Tag); $script:lastSig = '' })
-      [void]$cm.Items.Add($mi)
-      $btn.ContextMenu = $cm
+      Add-ItemEvents $btn
       [void]$script:items.Children.Add($btn)
     }
   }
@@ -696,17 +802,41 @@ public static class PillNative {
   }
   $script:popW = $popW
   $script:isTop = $isTop
-  $startBtn.Add_Click({ try { Show-Menu } catch { Step "menu error: $($_ | Out-String)" } })
-  $searchBtn.Add_Click({ try { Show-Menu } catch { Step "menu error: $($_ | Out-String)" } })
+  # With useWindowsMenus the real Windows Start, Search and flyouts open (same keys as Win, Win+S ...).
+  $startBtn.Add_Click({ try { if ($script:native) { [PillNative]::WinCombo(0) } else { Show-Menu } } catch { Step "start error: $($_ | Out-String)" } })
+  $searchBtn.Add_Click({ try { if ($script:native) { [PillNative]::WinCombo(0x53) } else { Show-Menu } } catch { Step "search error: $($_ | Out-String)" } })
+  $startBtn.Add_MouseRightButtonUp({ param($s, $e) try { [PillNative]::WinCombo(0x58) } catch { }; $e.Handled = $true })
 
   # ---------- tray buttons ----------
   function Open-Link([string]$addr) { try { Start-Process $addr } catch { } }
-  $win.FindName('TaskViewBtn').Add_Click({ try { [PillNative]::SendWinTab() } catch { } })
-  $win.FindName('LangBtn').Add_Click({ Open-Link 'ms-settings:regionlanguage' })
-  $win.FindName('WifiBtn').Add_Click({ Open-Link 'ms-availablenetworks:' })
-  $win.FindName('VolBtn').Add_Click({ Open-Link 'ms-settings:sound' })
-  $win.FindName('ClockBtn').Add_Click({ Open-Link 'ms-settings:dateandtime' })
+  $win.FindName('TaskViewBtn').Add_Click({ try { [PillNative]::WinCombo(0x09) } catch { } })
+  $win.FindName('LangBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x20) } else { Open-Link 'ms-settings:regionlanguage' } })
+  $win.FindName('WifiBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-availablenetworks:' } })
+  $win.FindName('VolBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x41) } else { Open-Link 'ms-settings:sound' } })
+  $win.FindName('ClockBtn').Add_Click({ if ($script:native) { [PillNative]::WinCombo(0x4E) } else { Open-Link 'ms-settings:dateandtime' } })
   $win.FindName('DesktopBtn').Add_Click({ try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch { } })
+  $wp = $win.FindName('Weather')
+  $wp.Background = [Windows.Media.Brushes]::Transparent
+  $wp.Add_MouseLeftButtonUp({ try { [PillNative]::WinCombo(0x57) } catch { } })
+
+  # right-click on an empty part of the bar
+  $rootBorder = $win.FindName('Root')
+  $rootBorder.Add_MouseRightButtonUp({
+    param($s, $e)
+    try {
+      $pt = $e.GetPosition($s)
+      $r = New-Object Windows.Rect($pt.X, 0, 1, 0)
+      if ($script:isTop) { $r = New-Object Windows.Rect($pt.X, $script:win.ActualHeight, 1, 0) }
+      $entries = @(
+        [pscustomobject]@{ Text = 'Task Manager'; Cmd = 'taskmgr' },
+        [pscustomobject]@{ Text = 'Taskbar settings'; Cmd = 'tbsettings' },
+        [pscustomobject]@{ Text = 'Show the desktop'; Cmd = 'desktop' },
+        [pscustomobject]@{ Text = ''; Cmd = '-' },
+        [pscustomobject]@{ Text = 'Quit Pillbar'; Cmd = 'quit' }
+      )
+      Show-ContextMenu $s $entries $r
+    } catch { Step "bar menu error: $($_ | Out-String)" }
+  })
 
   # ---------- weather (optional; set "weather": "Your City" in config.json) ----------
   function Get-WeatherText([int]$code) {

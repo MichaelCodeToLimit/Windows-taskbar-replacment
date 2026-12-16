@@ -60,6 +60,30 @@ Add one of these after the file name (for example in a Command Prompt, or `wscri
 
 The loose files are the same program unpacked. After editing `Pillbar.ps1` or `config.json`, rebuild both launchers with `python3 tools/make_launchers.py`.
 
+## How it behaves
+
+| Do this | What happens |
+|---|---|
+| Click an app icon | Opens it, or switches to it. Click the active app again to minimise it. With several windows, each click cycles through them |
+| Right-click an app icon | Open new window, Pin to / Unpin from taskbar, Close window (or Close all windows) |
+| Middle-click an app icon | Opens a new window of that app |
+| Click **Start** / **Search** | Opens the real Windows Start menu / Search (same as pressing Win / Win+S) |
+| Right-click **Start** | The Windows power-user menu (Win+X) |
+| Click **Task View** | Task View (Win+Tab) |
+| Click Wi-Fi or volume | Quick settings (Win+A). Click the clock for the calendar and notifications (Win+N). Click the language for the input switcher |
+| Click the weather widget | The Windows Widgets panel (Win+W) |
+| Right-click an empty part of the bar | Task Manager, Taskbar settings, Show the desktop, Quit Pillbar |
+| Click the thin strip at the far right | Show the desktop |
+
+Pinning and unpinning is saved in `pins.json` next to the program, so it survives restarts.
+
+## What can't be copied
+
+Pillbar is an ordinary program, not the Windows shell, so a few things of the real taskbar are out of reach without admin rights:
+- the real system tray (the icons behind the `^` button, battery and notification badges),
+- window preview thumbnails when you hover, jump lists, and orange "flashing" for apps that want attention,
+- apps that only exist as Store/UWP shortcuts can't be imported from your real taskbar pins (open ones still appear).
+
 ## Customise (`config.json`)
 
 Run `Pillbar.bat /config` to open it, edit, save, then quit and restart the bar.
@@ -70,6 +94,7 @@ Run `Pillbar.bat /config` to open it, edit, save, then quit and restart the bar.
 | `align` | `"center"` (Windows 11 style, default) or `"left"` |
 | `theme` | `"auto"` follows Windows light/dark (default), or `"light"` / `"dark"` |
 | `coverTaskbar` | `true` puts the bar at the very bottom of the screen, over any existing taskbar |
+| `useWindowsMenus` | `true` (default): Start, Search, Wi-Fi/volume, clock and Task View open the **real** Windows flyouts. `false` uses Pillbar's own start menu and the Settings pages |
 | `blur` | `true` gives the frosted-glass look of the real taskbar; `false` uses a plain solid bar |
 | `importPinned` | `true` copies the apps pinned on your Windows taskbar. If none are found, `pinned` is used |
 | `weather` | A city name, like `"London"`, shows a weather widget on the left. Empty hides it. It looks up the city on open-meteo.com every 30 minutes and sends nothing else |
