@@ -130,6 +130,10 @@ public static class PillNative {
     IntPtr h = FindWindow("Shell_TrayWnd", null);
     if (h != IntPtr.Zero && IsWindowVisible(h)) ShowTaskbar(false);
   }
+  public static int[] GetRect(IntPtr h) {
+    RECT r; GetWindowRect(h, out r);
+    return new int[] { r.left, r.top, r.right, r.bottom };
+  }
   public static string Describe(IntPtr h) {
     RECT r; GetWindowRect(h, out r);
     bool top = (GetWindowLong(h, -20) & 0x8) != 0;
@@ -881,8 +885,26 @@ public static class PillNative {
     $hPx = [int][Math]::Round([Windows.SystemParameters]::PrimaryScreenHeight * $scale)
     $edge = if ($script:isTop) { 1 } else { 3 }
     $r = [PillNative]::DockAppBar($script:hwnd, $edge, $barPx, $wPx, $hPx, $script:cover)
-    [PillNative]::PlaceWindow($script:hwnd, $r[0], $r[1], ($r[2] - $r[0]), ($r[3] - $r[1]))
+    Step "appbar rect $($r[0]),$($r[1]) to $($r[2]),$($r[3])"
+    # Never trust the rect the shell hands back for size: always use our own full-size rect.
+    $top = if ($script:isTop) { $r[1] } else { $r[3] - $barPx }
+    if ($script:cover -and -not $script:isTop) { $top = $hPx - $barPx }
+    $script:wantRect = @($r[0], $top, $wPx, $barPx)
+    # WPF positions are in device-independent units; keep them in step with what we ask Windows for
+    $script:win.Width = $wPx / $scale
+    $script:win.Height = $script:barH
+    [PillNative]::PlaceWindow($script:hwnd, $r[0], $top, $wPx, $barPx)
     $script:screenSig = "$wPx x $hPx"
+  }
+
+  function Fix-BarSize {
+    if (-not $script:wantRect) { return }
+    $g = [PillNative]::GetRect($script:hwnd)
+    $w = $script:wantRect
+    if (($g[3] - $g[1]) -ne $w[3] -or ($g[2] - $g[0]) -ne $w[2] -or $g[1] -ne $w[1] -or $g[0] -ne $w[0]) {
+      [PillNative]::PlaceWindow($script:hwnd, $w[0], $w[1], $w[2], $w[3])
+      Step ("bar was " + ($g -join ',') + " - resized to " + ($w[0]) + "," + ($w[1]) + " " + ($w[2]) + "x" + ($w[3]))
+    }
   }
 
   $script:ownPid = [uint32]$PID
@@ -939,6 +961,7 @@ public static class PillNative {
         if ($cur -ne $script:screenSig) { Dock-Bar }
         if ($script:tick % 6 -eq 0) {
           if ($script:hideTaskbar) { [PillNative]::HideTaskbarIfVisible() }
+          Fix-BarSize
           [PillNative]::KeepTop($script:hwnd)
         }
       }
